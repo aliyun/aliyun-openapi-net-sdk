@@ -2,8 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
 using Aliyun.Acs.Core.Auth;
 using Aliyun.Acs.Core.Http;
+using ProtocolType = Aliyun.Acs.Core.Http.ProtocolType;
 using Aliyun.Acs.Core.Profile;
 using Aliyun.Acs.Core.Regions;
 using Newtonsoft.Json.Linq;
@@ -124,6 +129,69 @@ namespace Aliyun.Acs.Core.Tests.Units
             client.GetCommonResponse(common);
             Assert.Contains("Signature=", client.Sent.Url);
             Assert.False(client.Sent.Headers.ContainsKey("authorization"));
+        }
+
+        [Fact]
+        public void SignedHeadersAndUtf8BodySurviveTheRealHttpTransport()
+        {
+            foreach (var version in new[] { SignatureVersion.V3, SignatureVersion.V4 })
+            {
+                var portProbe = new TcpListener(IPAddress.Loopback, 0);
+                portProbe.Start(); var port = ((IPEndPoint)portProbe.LocalEndpoint).Port; portProbe.Stop();
+                using (var server = new HttpListener())
+                {
+                    server.Prefixes.Add("http://127.0.0.1:" + port + "/"); server.Start();
+                    var body = Encoding.UTF8.GetBytes("{\"text\":\"测试\"}");
+                    var responseTask = Task.Run(() =>
+                    {
+                        var context = server.GetContext();
+                        using (var bytes = new MemoryStream())
+                        {
+                            context.Request.InputStream.CopyTo(bytes);
+                            Assert.Equal(body, bytes.ToArray());
+                            Assert.Equal("application/json", context.Request.ContentType);
+                            Assert.Equal("127.0.0.1:" + port, context.Request.Headers["Host"]);
+                            Assert.Equal("application/json", context.Request.Headers["Accept"]);
+                            Assert.NotNull(context.Request.Headers["Date"]);
+                            using (var digest = SHA256.Create())
+                                Assert.Equal(BitConverter.ToString(digest.ComputeHash(bytes.ToArray())).Replace("-", "").ToLowerInvariant(), context.Request.Headers["x-acs-content-sha256"]);
+                            using (var digest = MD5.Create())
+                                Assert.Equal(Convert.ToBase64String(digest.ComputeHash(bytes.ToArray())), context.Request.Headers["Content-MD5"]);
+                        }
+                        var payload = Encoding.UTF8.GetBytes("{\"RequestId\":\"fixture-request-id\"}");
+                        context.Response.StatusCode = 200; context.Response.ContentLength64 = payload.Length;
+                        context.Response.OutputStream.Write(payload, 0, payload.Length); context.Response.Close();
+                    });
+                    try
+                    {
+                        var client = new DefaultAcsClient(DefaultProfile.GetProfile("test-region-1", "fixture-key", "fixture-secret")) { SignatureVersion = version, AutoRetry = false };
+                        var request = new CommonRequest { Product = "FixtureProduct", Version = "2023-01-01", Action = "FixtureAction", Domain = "127.0.0.1:" + port, Protocol = ProtocolType.HTTP, Method = MethodType.POST, TimeoutInMilliSeconds = 5000 };
+                        request.AddHeadParameters("accept", "application/json");
+                        request.AddHeadParameters("date", "Sat, 30 Dec 2023 01:02:03 GMT");
+                        request.SetContent(body, "UTF-8", FormatType.JSON);
+                        Assert.Equal(200, client.GetCommonResponse(request).HttpStatus);
+                        Assert.True(responseTask.Wait(5000));
+                    }
+                    finally { server.Stop(); }
+                }
+            }
+        }
+
+        [Fact]
+        public void SignerMismatchUnsignedAndBearerContractsArePreserved()
+        {
+            var credentials = new BasicCredentials("fixture-key", "fixture-secret");
+            var request = new CommonRpcRequest("FixtureProduct") { SignatureVersion = SignatureVersion.V4, Method = MethodType.POST, ContentType = FormatType.JSON };
+            request.BodyParameters["text"] = "测试";
+            var domain = new ProductDomain("FixtureProduct", "fixture.example.test");
+            Assert.Throws<ArgumentException>(() => request.SignRequest(new ModernHmacSigner(SignatureVersion.V3), credentials, null, domain));
+            Assert.Throws<ArgumentException>(() => Signer.GetSigner(new KeyPairCredentials("fixture-public", "fixture-private"), SignatureVersion.V4));
+            request.SignRequest(null, credentials, null, domain);
+            Assert.False(request.Headers.ContainsKey("authorization"));
+            Assert.Equal("测试", JObject.Parse(Encoding.UTF8.GetString(request.Content))["text"]);
+            var bearer = new BearerTokenCredential("fixture-bearer");
+            request.SignRequest(Signer.GetSigner(bearer, SignatureVersion.V4), bearer, null, domain);
+            Assert.Equal("Bearer fixture-bearer", request.Headers["authorization"]);
         }
 
         [Fact]
