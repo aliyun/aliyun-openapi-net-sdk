@@ -71,8 +71,8 @@ namespace Aliyun.Acs.Core.Tests.Units
                 var credentials = new BasicSessionCredentials("fixture-key", "fixture-secret", "fixture-token");
                 request.SignRequest(Signer.GetSigner(credentials, version), credentials, FormatType.JSON,
                     new ProductDomain("FixtureProduct", "fixture.test-region-1.example.test"));
-                Assert.Equal(version, request.SignatureVersion);
-                Assert.Equal("example.test", request.EndpointSuffix);
+                Assert.Equal(version, request.SysSignatureVersion);
+                Assert.Equal("example.test", request.SysEndpointSuffix);
                 Assert.Equal("fixture-token", request.Headers["x-acs-security-token"]);
                 Assert.Equal("{\"text\":\"测试\"}", Encoding.UTF8.GetString(request.Content));
                 Assert.Contains("application/json", request.Headers["content-type"]);
@@ -91,7 +91,7 @@ namespace Aliyun.Acs.Core.Tests.Units
         [Fact]
         public void FormAndRawPayloadsAndRegionParametersAreIndependent()
         {
-            var request = new CommonRpcRequest("FixtureProduct") { SignatureVersion = SignatureVersion.V4, RegionId = "signing-region", Version = "2023-01-01", ActionName = "FixtureAction", Method = MethodType.POST };
+            var request = new CommonRpcRequest("FixtureProduct") { SysSignatureVersion = SignatureVersion.V4, RegionId = "signing-region", Version = "2023-01-01", ActionName = "FixtureAction", Method = MethodType.POST };
             request.BodyParameters["RegionId"] = "business-region";
             request.BodyParameters["text"] = "测试+ /";
             request.Headers["X-Acs-Fixture"] = " first ";
@@ -181,7 +181,7 @@ namespace Aliyun.Acs.Core.Tests.Units
         public void SignerMismatchUnsignedAndBearerContractsArePreserved()
         {
             var credentials = new BasicCredentials("fixture-key", "fixture-secret");
-            var request = new CommonRpcRequest("FixtureProduct") { SignatureVersion = SignatureVersion.V4, Method = MethodType.POST, ContentType = FormatType.JSON };
+            var request = new CommonRpcRequest("FixtureProduct") { SysSignatureVersion = SignatureVersion.V4, Method = MethodType.POST, ContentType = FormatType.JSON };
             request.BodyParameters["text"] = "测试";
             var domain = new ProductDomain("FixtureProduct", "fixture.example.test");
             Assert.Throws<ArgumentException>(() => request.SignRequest(new ModernHmacSigner(SignatureVersion.V3), credentials, null, domain));
@@ -192,6 +192,27 @@ namespace Aliyun.Acs.Core.Tests.Units
             var bearer = new BearerTokenCredential("fixture-bearer");
             request.SignRequest(Signer.GetSigner(bearer, SignatureVersion.V4), bearer, null, domain);
             Assert.Equal("Bearer fixture-bearer", request.Headers["authorization"]);
+        }
+
+        private class BusinessSignatureRequest : CommonRpcRequest
+        {
+            public BusinessSignatureRequest() : base("FixtureProduct") { Version = "2023-01-01"; ActionName = "FixtureAction"; }
+            public string SignatureVersion
+            {
+                get { return QueryParameters["SignatureVersion"]; }
+                set { QueryParameters["SignatureVersion"] = value; }
+            }
+        }
+
+        [Fact]
+        public void SystemVersionDoesNotHideAProductsBusinessParameter()
+        {
+            var request = new BusinessSignatureRequest { SignatureVersion = "callback-choice", SysSignatureVersion = SignatureVersion.V4 };
+            var credentials = new BasicCredentials("fixture-key", "fixture-secret");
+            request.SignRequest(Signer.GetSigner(credentials, SignatureVersion.V4), credentials, null, new ProductDomain("FixtureProduct", "fixture.example.test"));
+            Assert.Equal("callback-choice", request.SignatureVersion);
+            Assert.Contains("SignatureVersion=callback-choice", request.Url);
+            Assert.StartsWith("ACS4-HMAC-SHA256", request.Headers["authorization"]);
         }
 
         [Fact]
@@ -215,7 +236,7 @@ namespace Aliyun.Acs.Core.Tests.Units
             var credentials = new BasicCredentials("fixture-key", "fixture-secret");
             Assert.Same(Signer.GetSigner(credentials), Signer.GetSigner(credentials, SignatureVersion.V1));
             var request = new CommonRequest { Product = "FixtureProduct", Version = "2023-01-01", Action = "FixtureAction" }.BuildRequest();
-            Assert.Null(request.SignatureVersion);
+            Assert.Null(request.SysSignatureVersion);
             request.SignRequest(Signer.GetSigner(credentials), credentials, FormatType.JSON, new ProductDomain("FixtureProduct", "fixture.example.test"));
             Assert.Contains("Signature=", request.Url);
             Assert.False(request.Headers.ContainsKey("authorization"));
@@ -228,7 +249,7 @@ namespace Aliyun.Acs.Core.Tests.Units
             Assert.Equal("override", ModernSignatureComposer.GetRegion("fixture.example.test", "override", null));
             Assert.Equal("center", ModernSignatureComposer.GetRegion("unknown.example.invalid", null, "example.test"));
             var credentials = new BasicCredentials("fixture-key", "fixture-secret");
-            var request = new CommonRpcRequest("") { SignatureVersion = SignatureVersion.V4 };
+            var request = new CommonRpcRequest("") { SysSignatureVersion = SignatureVersion.V4 };
             Assert.Throws<ArgumentException>(() => request.SignRequest(Signer.GetSigner(credentials, SignatureVersion.V4), credentials, null, new ProductDomain("", "fixture.example.test")));
             request.Product = "FixtureProduct";
             Assert.Throws<ArgumentException>(() => request.SignRequest(Signer.GetSigner(credentials), credentials, null, new ProductDomain("FixtureProduct", "fixture.example.test")));

@@ -48,8 +48,8 @@ namespace Aliyun.Acs.Core
 
         private string regionId;
 
-        public SignatureVersion? SignatureVersion { get; set; }
-        public string EndpointSuffix { get; set; }
+        public SignatureVersion? SysSignatureVersion { get; set; }
+        public string SysEndpointSuffix { get; set; }
         private readonly Dictionary<string, string> signingCredentialHeaders = new Dictionary<string, string>();
         public string StringToSign;
         private UserAgent userAgentConfig;
@@ -64,7 +64,7 @@ namespace Aliyun.Acs.Core
         protected HttpRequest SignModernRequest(Signer signer, AlibabaCloudCredentials credentials,
             FormatType? format, ProductDomain domain, string path, bool rpc)
         {
-            var version = SignatureVersion.Value;
+            var version = SysSignatureVersion.Value;
             if (version == Auth.SignatureVersion.V4 && string.IsNullOrEmpty(Product))
                 throw new ArgumentException("Signature V4 requires the request product code");
             if (signer != null && !(signer is ModernHmacSigner) && !(credentials is BearerTokenCredential))
@@ -120,7 +120,7 @@ namespace Aliyun.Acs.Core
                     StringToSign = ModernSignatureComposer.CanonicalRequest(Method, path, queryString, headers, payload);
                     headers["authorization"] = ModernSignatureComposer.Authorization(version, credentials,
                         headers["x-acs-date"].Substring(0, 10).Replace("-", ""),
-                        ModernSignatureComposer.GetRegion(domain.DomainName, RegionId, EndpointSuffix), Product, headers, StringToSign);
+                        ModernSignatureComposer.GetRegion(domain.DomainName, RegionId, SysEndpointSuffix), Product, headers, StringToSign);
                 }
             }
             Headers = headers;

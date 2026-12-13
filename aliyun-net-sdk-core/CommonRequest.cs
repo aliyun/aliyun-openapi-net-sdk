@@ -88,8 +88,8 @@ namespace Aliyun.Acs.Core
 
         private void FillParams<T>(AcsRequest<T> request) where T : AcsResponse
         {
-            request.SignatureVersion = SignatureVersion;
-            request.EndpointSuffix = EndpointSuffix;
+            request.SysSignatureVersion = SignatureVersion;
+            request.SysEndpointSuffix = EndpointSuffix;
             if (Action != null)
             {
                 request.ActionName = Action;

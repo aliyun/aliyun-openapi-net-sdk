@@ -109,7 +109,7 @@ namespace Aliyun.Acs.Core
         public override HttpRequest SignRequest(Signer signer, AlibabaCloudCredentials credentials,
             FormatType? format, ProductDomain domain)
         {
-            if (SignatureVersion == Auth.SignatureVersion.V3 || SignatureVersion == Auth.SignatureVersion.V4)
+            if (SysSignatureVersion == Auth.SignatureVersion.V3 || SysSignatureVersion == Auth.SignatureVersion.V4)
                 return SignModernRequest(signer, credentials, format, domain, "/", true);
             var imutableMap = new Dictionary<string, string>(QueryParameters);
 

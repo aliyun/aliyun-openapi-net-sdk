@@ -138,8 +138,8 @@ namespace Aliyun.Acs.Core
         public string EndpointSuffix { get; set; }
         private void ResolveSigningOptions<T>(AcsRequest<T> request) where T : AcsResponse
         {
-            if (!request.SignatureVersion.HasValue) request.SignatureVersion = SignatureVersion;
-            if (request.EndpointSuffix == null) request.EndpointSuffix = EndpointSuffix;
+            if (!request.SysSignatureVersion.HasValue) request.SysSignatureVersion = SignatureVersion;
+            if (request.SysEndpointSuffix == null) request.SysEndpointSuffix = EndpointSuffix;
         }
 
         public CommonResponse GetCommonResponse(CommonRequest request)
@@ -181,7 +181,7 @@ namespace Aliyun.Acs.Core
         where T : AcsResponse
         {
             ResolveSigningOptions(request);
-            var signer = Signer.GetSigner(new LegacyCredentials(credential), request.SignatureVersion.Value);
+            var signer = Signer.GetSigner(new LegacyCredentials(credential), request.SysSignatureVersion.Value);
             FormatType? format = null;
             if (null == request.RegionId)
             {
@@ -242,7 +242,7 @@ namespace Aliyun.Acs.Core
             }
 
             ResolveSigningOptions(request);
-            var signer = Signer.GetSigner(credentials, request.SignatureVersion.Value);
+            var signer = Signer.GetSigner(credentials, request.SysSignatureVersion.Value);
             var format = profile.GetFormat();
             List<Endpoint> endpoints = null;
 

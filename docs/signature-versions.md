@@ -15,11 +15,15 @@ var request = new CommonRequest {
     Domain = "ecs.cn-hangzhou.aliyuncs.com", Protocol = ProtocolType.HTTPS,
     Method = MethodType.GET
 };
-request.SignatureVersion = SignatureVersion.V3; // optional per-request override
+request.SignatureVersion = SignatureVersion.V3; // Common facade override
+// Generated request: productRequest.SysSignatureVersion = SignatureVersion.V3;
 
 client.EndpointSuffix = "example.test";
-// request.EndpointSuffix = "example.test" overrides the client suffix.
+// Common request.EndpointSuffix overrides the client suffix.
+// Generated request: productRequest.SysEndpointSuffix = "example.test";
 ```
+
+System settings on generated requests use the `Sys` prefix so existing business fields named `SignatureVersion` keep their meaning.
 
 For a JSON body, call `request.SetContent(Encoding.UTF8.GetBytes(json), "UTF-8", FormatType.JSON)` before sending. `BodyParameters` are serialized as form data, or JSON when JSON content type was selected. HMAC V3/V4 require access-key or STS credentials; direct RSA key-pair signing is rejected instead of interpreting a private key as an HMAC secret. Existing legacy RSA/custom signer selection is unchanged. Core still targets .NET Standard 2.0 and .NET Framework 4.5.
 
