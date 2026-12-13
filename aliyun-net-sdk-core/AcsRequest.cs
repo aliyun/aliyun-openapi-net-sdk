@@ -87,6 +87,9 @@ namespace Aliyun.Acs.Core
                 if (entry.Value == null || (signingCredentialHeaders.TryGetValue(key, out previous) && previous == entry.Value)) continue;
                 headers[key] = headers.ContainsKey(key) ? headers[key] + "," + entry.Value.Trim() : entry.Value.Trim();
             }
+            string accept;
+            if (!headers.TryGetValue("accept", out accept) || accept == AcceptFormat.ToString())
+                headers["accept"] = ParameterHelper.FormatTypeToString(format ?? AcceptFormat);
             signingCredentialHeaders.Clear();
             headers.Remove("authorization");
             headers.Remove("x-acs-content-sm3");

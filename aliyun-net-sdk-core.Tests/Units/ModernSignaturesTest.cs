@@ -216,6 +216,18 @@ namespace Aliyun.Acs.Core.Tests.Units
         }
 
         [Fact]
+        public void XmlResponseFormatRemainsAvailableWithHeaderSigning()
+        {
+            foreach (var version in new[] { SignatureVersion.V3, SignatureVersion.V4 })
+            {
+                var request = new CommonRoaRequest("FixtureProduct") { SysSignatureVersion = version, AcceptFormat = FormatType.XML };
+                var credentials = new BasicCredentials("fixture-key", "fixture-secret");
+                request.SignRequest(Signer.GetSigner(credentials, version), credentials, FormatType.XML, new ProductDomain("FixtureProduct", "fixture.example.test"));
+                Assert.Equal("application/xml", request.Headers["accept"]);
+            }
+        }
+
+        [Fact]
         public void PublicSignerEntryPointsUseTheStandardHmacVector()
         {
             foreach (var version in new[] { SignatureVersion.V3, SignatureVersion.V4 })
