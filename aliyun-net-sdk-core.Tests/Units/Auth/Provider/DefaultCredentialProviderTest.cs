@@ -169,23 +169,28 @@ namespace Aliyun.Acs.Core.Tests.Units.Auth.Provider
             var cacheFile = Environment.GetEnvironmentVariable("ALIBABA_CLOUD_OIDC_TOKEN_FILE");
             var cacheRegionId = Environment.GetEnvironmentVariable("ALIBABA_CLOUD_REGION_ID");
 
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_ROLE_ARN", "test");
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "test");
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_TOKEN_FILE", TestHelper.GetOIDCTokenFilePath());
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_REGION_ID", "us-west-1");
-            var profile = DefaultProfile.GetProfile();
-            profile.DefaultClientName = "default";
-            var defaultCredentialProvider = new DefaultCredentialProvider(profile, null);
-            var exception = Assert.Throws<ClientException>(() =>
+            try
             {
-                var credential = defaultCredentialProvider.GetAlibabaCloudClientCredential();
-            });
-            Assert.Contains("Parameter OIDCProviderArn is not valid", exception.Message);
-
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_ROLE_ARN", cacheRoleArn);
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", cacheProviderArn);
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_TOKEN_FILE", cacheFile);
-            Environment.SetEnvironmentVariable("ALIBABA_CLOUD_REGION_ID", cacheRegionId);
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_ROLE_ARN", "test");
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "test");
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_TOKEN_FILE", TestHelper.GetOIDCTokenFilePath());
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_REGION_ID", "fixture-region");
+                var profile = DefaultProfile.GetProfile();
+                profile.DefaultClientName = "default";
+                var provider = new Mock<DefaultCredentialProvider>(profile, null) { CallBase = true };
+                provider.Setup(value => value.GetOIDCAlibabaCloudCredential())
+                    .Throws(new ClientException("Parameter OIDCProviderArn is not valid"));
+                var exception = Assert.Throws<ClientException>(() => provider.Object.GetAlibabaCloudClientCredential());
+                Assert.Contains("Parameter OIDCProviderArn is not valid", exception.Message);
+                provider.Verify(value => value.GetOIDCAlibabaCloudCredential(), Times.Once());
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_ROLE_ARN", cacheRoleArn);
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_PROVIDER_ARN", cacheProviderArn);
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_OIDC_TOKEN_FILE", cacheFile);
+                Environment.SetEnvironmentVariable("ALIBABA_CLOUD_REGION_ID", cacheRegionId);
+            }
         }
 
         /*

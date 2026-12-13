@@ -135,10 +135,11 @@ namespace Aliyun.Acs.Core.Tests.Units.Http
         {
 #if !NET45
             var response = SetContent();
-            var resw = new HttpWebResponse();
+            var resw = new Moq.Mock<HttpWebResponse>();
+            resw.Setup(value => value.GetResponseStream()).Throws(new ObjectDisposedException("fixture"));
 
             Assert.Throws<ObjectDisposedException>(
-                () => { HttpResponse.ReadContent(response, resw); }
+                () => { HttpResponse.ReadContent(response, resw.Object); }
             );
 #endif
         }

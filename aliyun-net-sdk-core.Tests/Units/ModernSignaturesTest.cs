@@ -127,6 +127,19 @@ namespace Aliyun.Acs.Core.Tests.Units
         }
 
         [Fact]
+        public void PublicSignerEntryPointsUseTheStandardHmacVector()
+        {
+            foreach (var version in new[] { SignatureVersion.V3, SignatureVersion.V4 })
+            {
+                var signer = new ModernHmacSigner(version);
+                var expected = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+                Assert.Equal(expected, signer.SignString("what do ya want for nothing?", "Jefe"));
+                Assert.Equal(expected, signer.SignString("what do ya want for nothing?", new BasicCredentials("fixture-key", "Jefe")));
+                Assert.Equal(version == SignatureVersion.V4 ? "ACS4-HMAC-SHA256" : "ACS3-HMAC-SHA256", signer.GetSignerName());
+            }
+        }
+
+        [Fact]
         public void LegacyDefaultsAndSignerContractsAreUnchanged()
         {
             var client = new DefaultAcsClient(DefaultProfile.GetProfile("test-region-1", "fixture-key", "fixture-secret"));
