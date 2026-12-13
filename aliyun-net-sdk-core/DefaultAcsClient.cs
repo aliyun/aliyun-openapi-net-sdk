@@ -133,6 +133,15 @@ namespace Aliyun.Acs.Core
             return ParseAcsResponse(request, httpResponse);
         }
 
+        // The zero value preserves the existing signing protocol.
+        public SignatureVersion SignatureVersion { get; set; }
+        public string EndpointSuffix { get; set; }
+        private void ResolveSigningOptions<T>(AcsRequest<T> request) where T : AcsResponse
+        {
+            if (!request.SignatureVersion.HasValue) request.SignatureVersion = SignatureVersion;
+            if (request.EndpointSuffix == null) request.EndpointSuffix = EndpointSuffix;
+        }
+
         public CommonResponse GetCommonResponse(CommonRequest request)
         {
             var httpResponse = DoAction(request.BuildRequest());
@@ -171,7 +180,8 @@ namespace Aliyun.Acs.Core
         public HttpResponse DoAction<T>(AcsRequest<T> request, string regionId, Credential credential)
         where T : AcsResponse
         {
-            var signer = Signer.GetSigner(new LegacyCredentials(credential));
+            ResolveSigningOptions(request);
+            var signer = Signer.GetSigner(new LegacyCredentials(credential), request.SignatureVersion.Value);
             FormatType? format = null;
             if (null == request.RegionId)
             {
@@ -231,7 +241,8 @@ namespace Aliyun.Acs.Core
                 credentials = new DefaultCredentialProvider().GetAlibabaCloudClientCredential();
             }
 
-            var signer = Signer.GetSigner(credentials);
+            ResolveSigningOptions(request);
+            var signer = Signer.GetSigner(credentials, request.SignatureVersion.Value);
             var format = profile.GetFormat();
             List<Endpoint> endpoints = null;
 

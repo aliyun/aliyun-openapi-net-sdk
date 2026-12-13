@@ -121,6 +121,8 @@ namespace Aliyun.Acs.Core
         public override HttpRequest SignRequest(Signer signer, AlibabaCloudCredentials credentials,
             FormatType? format, ProductDomain domain)
         {
+            if (SignatureVersion == Auth.SignatureVersion.V3 || SignatureVersion == Auth.SignatureVersion.V4)
+                return SignModernRequest(signer, credentials, format, domain, RoaSignatureComposer.ReplaceOccupiedParameters(UriPattern ?? "/", PathParameters), false);
             if (BodyParameters != null && BodyParameters.Count > 0)
             {
                 var formParams = new Dictionary<string, string>(BodyParameters);

@@ -32,6 +32,8 @@ namespace Aliyun.Acs.Core
             AddHeadParameters("x-sdk-invoke-type", "common");
         }
 
+        public Auth.SignatureVersion? SignatureVersion { get; set; }
+        public string EndpointSuffix { get; set; }
         public string Product { get; set; }
         public string Version { get; set; }
         public string Action { get; set; }
@@ -86,6 +88,8 @@ namespace Aliyun.Acs.Core
 
         private void FillParams<T>(AcsRequest<T> request) where T : AcsResponse
         {
+            request.SignatureVersion = SignatureVersion;
+            request.EndpointSuffix = EndpointSuffix;
             if (Action != null)
             {
                 request.ActionName = Action;

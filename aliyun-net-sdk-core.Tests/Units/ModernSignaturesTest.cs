@@ -1,0 +1,159 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Aliyun.Acs.Core.Auth;
+using Aliyun.Acs.Core.Http;
+using Aliyun.Acs.Core.Profile;
+using Aliyun.Acs.Core.Regions;
+using Newtonsoft.Json.Linq;
+using Newtonsoft.Json;
+using Xunit;
+
+namespace Aliyun.Acs.Core.Tests.Units
+{
+    public class ModernSignaturesTest
+    {
+        private static string FixturePath()
+        {
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            while (directory != null)
+            {
+                var path = Path.Combine(directory.FullName, "Fixtures", "modern-signatures.json");
+                if (File.Exists(path)) return path;
+                directory = directory.Parent;
+            }
+            throw new FileNotFoundException("Signature fixtures not found");
+        }
+
+        [Fact]
+        public void IndependentVectorsMatchJavaV3AndV4()
+        {
+            JArray vectors;
+            using (var reader = new JsonTextReader(File.OpenText(FixturePath())) { DateParseHandling = DateParseHandling.None })
+                vectors = JArray.Load(reader);
+            foreach (var v in vectors)
+            {
+                foreach (var version in new[] { SignatureVersion.V3, SignatureVersion.V4 })
+                {
+                    var query = v["query"].ToObject<Dictionary<string, string>>();
+                    var headers = v["headers"].ToObject<Dictionary<string, string>>();
+                    var body = Convert.FromBase64String((string)v["payload_base64"]);
+                    var queryString = ModernSignatureComposer.Query(query, version);
+                    var canonical = ModernSignatureComposer.CanonicalRequest((MethodType)Enum.Parse(typeof(MethodType), (string)v["method"]), (string)v["path"], queryString, headers, body);
+                    var expected = v["expected"][version == SignatureVersion.V4 ? "v4" : "v3"];
+                    Assert.Equal((string)expected["canonical"], canonical);
+                    Assert.Equal((string)expected["query"], queryString);
+                    Assert.Equal((string)expected["authorization"], ModernSignatureComposer.Authorization(version,
+                        new BasicCredentials((string)v["key_id"], (string)v["secret"]), (string)v["date"], (string)v["region"], (string)v["product"], headers, canonical));
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(SignatureVersion.V3)]
+        [InlineData(SignatureVersion.V4)]
+        public void CommonAndGeneratedRequestsSignTheExactBody(SignatureVersion version)
+        {
+            var common = new CommonRequest { Product = "FixtureProduct", Version = "2023-01-01", Action = "FixtureAction", Method = MethodType.POST, SignatureVersion = version, EndpointSuffix = "example.test", RegionId = "test-region-1" };
+            common.SetContent(Encoding.UTF8.GetBytes("{\"text\":\"测试\"}"), "UTF-8", FormatType.JSON);
+            common.AddQueryParameters("a-b", "1");
+            common.AddQueryParameters("a/b", "2");
+            foreach (var roa in new[] { false, true })
+            {
+                common.UriPattern = roa ? "/api/fixtures" : null;
+                var request = common.BuildRequest();
+                var credentials = new BasicSessionCredentials("fixture-key", "fixture-secret", "fixture-token");
+                request.SignRequest(Signer.GetSigner(credentials, version), credentials, FormatType.JSON,
+                    new ProductDomain("FixtureProduct", "fixture.test-region-1.example.test"));
+                Assert.Equal(version, request.SignatureVersion);
+                Assert.Equal("example.test", request.EndpointSuffix);
+                Assert.Equal("fixture-token", request.Headers["x-acs-security-token"]);
+                Assert.Equal("{\"text\":\"测试\"}", Encoding.UTF8.GetString(request.Content));
+                Assert.Contains("application/json", request.Headers["content-type"]);
+                Assert.Contains("Credential=fixture-key", request.Headers["authorization"]);
+                if (version == SignatureVersion.V4) Assert.Contains("/test-region-1/FixtureProduct/aliyun_v4_request", request.Headers["authorization"]);
+                Assert.DoesNotContain("Signature=", request.Url);
+                Assert.Contains("a%2Fb=2", request.Url);
+                // Credential rotation clears SDK-owned headers on a reused request.
+                var next = new BasicCredentials("next-key", "next-secret");
+                request.SignRequest(Signer.GetSigner(next, version), next, FormatType.JSON, new ProductDomain("FixtureProduct", "fixture.example.test"));
+                Assert.False(request.Headers.ContainsKey("x-acs-security-token"));
+                Assert.Contains("Credential=next-key", request.Headers["authorization"]);
+            }
+        }
+
+        [Fact]
+        public void FormAndRawPayloadsAndRegionParametersAreIndependent()
+        {
+            var request = new CommonRpcRequest("FixtureProduct") { SignatureVersion = SignatureVersion.V4, RegionId = "signing-region", Version = "2023-01-01", ActionName = "FixtureAction", Method = MethodType.POST };
+            request.BodyParameters["RegionId"] = "business-region";
+            request.BodyParameters["text"] = "测试+ /";
+            request.Headers["X-Acs-Fixture"] = " first ";
+            request.Headers["x-acs-fixture"] = "second";
+            var credentials = new BasicCredentials("fixture-key", "fixture-secret");
+            request.SignRequest(Signer.GetSigner(credentials, SignatureVersion.V4), credentials, FormatType.JSON, new ProductDomain("FixtureProduct", "fixture.example.test"));
+            Assert.Equal("first,second", request.Headers["x-acs-fixture"]);
+            Assert.Contains("RegionId=business-region", Encoding.UTF8.GetString(request.Content));
+            Assert.DoesNotContain("RegionId=", request.Url);
+            Assert.Contains("/signing-region/FixtureProduct/", request.Headers["authorization"]);
+        }
+
+        private class CapturingClient : DefaultAcsClient
+        {
+            public HttpRequest Sent;
+            public CapturingClient() : base(DefaultProfile.GetProfile("test-region-1", "fixture-key", "fixture-secret")) { }
+            public override HttpResponse GetResponse(HttpRequest request)
+            {
+                Sent = request;
+                return new HttpResponse { Status = 200, Content = Encoding.UTF8.GetBytes("{}"), ContentType = FormatType.JSON };
+            }
+        }
+
+        [Fact]
+        public void ClientSettingsReachCommonRequestsAndRequestOverridesWin()
+        {
+            var client = new CapturingClient { SignatureVersion = SignatureVersion.V4, EndpointSuffix = "example.test" };
+            var common = new CommonRequest { Product = "FixtureProduct", Domain = "fixture.example.test", Version = "2023-01-01", Action = "FixtureAction", Method = MethodType.GET };
+            client.GetCommonResponse(common);
+            Assert.Contains("ACS4-HMAC-SHA256", client.Sent.Headers["authorization"]);
+            common.SignatureVersion = SignatureVersion.V3;
+            client.GetCommonResponse(common);
+            Assert.Contains("ACS3-HMAC-SHA256", client.Sent.Headers["authorization"]);
+            common.SignatureVersion = SignatureVersion.V1;
+            client.GetCommonResponse(common);
+            Assert.Contains("Signature=", client.Sent.Url);
+            Assert.False(client.Sent.Headers.ContainsKey("authorization"));
+        }
+
+        [Fact]
+        public void LegacyDefaultsAndSignerContractsAreUnchanged()
+        {
+            var client = new DefaultAcsClient(DefaultProfile.GetProfile("test-region-1", "fixture-key", "fixture-secret"));
+            Assert.Equal(SignatureVersion.V1, client.SignatureVersion);
+            var credentials = new BasicCredentials("fixture-key", "fixture-secret");
+            Assert.Same(Signer.GetSigner(credentials), Signer.GetSigner(credentials, SignatureVersion.V1));
+            var request = new CommonRequest { Product = "FixtureProduct", Version = "2023-01-01", Action = "FixtureAction" }.BuildRequest();
+            Assert.Null(request.SignatureVersion);
+            request.SignRequest(Signer.GetSigner(credentials), credentials, FormatType.JSON, new ProductDomain("FixtureProduct", "fixture.example.test"));
+            Assert.Contains("Signature=", request.Url);
+            Assert.False(request.Headers.ContainsKey("authorization"));
+        }
+
+        [Fact]
+        public void ScopeInferenceAndInvalidSignerAreChecked()
+        {
+            Assert.Equal("test-region-1", ModernSignatureComposer.GetRegion("fixture.test-region-1.example.test", null, " EXAMPLE.TEST "));
+            Assert.Equal("override", ModernSignatureComposer.GetRegion("fixture.example.test", "override", null));
+            Assert.Equal("center", ModernSignatureComposer.GetRegion("unknown.example.invalid", null, "example.test"));
+            var credentials = new BasicCredentials("fixture-key", "fixture-secret");
+            var request = new CommonRpcRequest("") { SignatureVersion = SignatureVersion.V4 };
+            Assert.Throws<ArgumentException>(() => request.SignRequest(Signer.GetSigner(credentials, SignatureVersion.V4), credentials, null, new ProductDomain("", "fixture.example.test")));
+            request.Product = "FixtureProduct";
+            Assert.Throws<ArgumentException>(() => request.SignRequest(Signer.GetSigner(credentials), credentials, null, new ProductDomain("FixtureProduct", "fixture.example.test")));
+            Assert.Throws<ArgumentException>(() => new ModernHmacSigner(SignatureVersion.V1));
+            Assert.Equal("3.0", new ModernHmacSigner(SignatureVersion.V3).GetSignerVersion());
+            Assert.Null(new ModernHmacSigner(SignatureVersion.V4).GetSignerType());
+        }
+    }
+}
