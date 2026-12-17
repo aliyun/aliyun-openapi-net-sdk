@@ -340,7 +340,7 @@ namespace Aliyun.Acs.Core
                     }
 
                     var userAgent = UserAgent.Resolve(request.GetSysUserAgentConfig(), userAgentConfig);
-                    DictionaryUtil.Add(request.Headers, "User-Agent", userAgent);
+                    DictionaryUtil.Add(request.Headers, "User-Agent", UserAgent.AddProductVersion(userAgent, request.GetType()));
                     DictionaryUtil.Add(request.Headers, "x-acs-version", request.Version);
                     if (!string.IsNullOrWhiteSpace(request.ActionName))
                     {
