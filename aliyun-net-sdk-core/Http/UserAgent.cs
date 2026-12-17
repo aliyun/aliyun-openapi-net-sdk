@@ -18,7 +18,9 @@
  */
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Collections.ObjectModel;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -32,6 +34,12 @@ namespace Aliyun.Acs.Core.Http
     public class UserAgent
     {
         private static string DEFAULT_MESSAGE;
+        private const string ProductVersionResource = "Aliyun.Sdk.ProductVersion";
+        private static readonly ConcurrentDictionary<Type, string> ProductVersions =
+            new ConcurrentDictionary<Type, string>();
+        private static readonly string SdkIdentity = " acua/1.0.0 (l=CSharp/" +
+            Environment.Version + ";d=openapi-core@" + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) +
+            ";sg=1;ac=n;pv=";
 
         private readonly List<string> excludedList = new List<string>();
         private readonly Dictionary<string, string> userAgent = new Dictionary<string, string>();
@@ -118,6 +126,76 @@ namespace Aliyun.Acs.Core.Http
         public ReadOnlyDictionary<string, string> GetSysUserAgentDict()
         {
             return new ReadOnlyDictionary<string, string>(userAgent);
+        }
+
+        internal static string AddProductVersion(string legacy, Type requestType)
+        {
+            var version = ProductVersions.GetOrAdd(requestType, ResolveProductVersion);
+            if (version.Length == 0)
+            {
+                return legacy;
+            }
+
+            return legacy.Replace("acua/", "acua%2F").Replace("acuc/", "acuc%2F") + SdkIdentity + version + ")";
+        }
+
+        private static string ResolveProductVersion(Type requestType)
+        {
+            if (requestType == typeof(CommonRpcRequest) || requestType == typeof(CommonRoaRequest))
+            {
+                return "n";
+            }
+
+            for (var type = requestType; type != null; type = type.GetTypeInfo().BaseType)
+            {
+                var assembly = type.GetTypeInfo().Assembly;
+                if (!assembly.GetName().Name.StartsWith("aliyun-net-sdk-", StringComparison.Ordinal) ||
+                    assembly == typeof(UserAgent).GetTypeInfo().Assembly ||
+                    type.Namespace == null || type.Namespace.IndexOf(".Model.", StringComparison.Ordinal) < 0)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    using (var stream = assembly.GetManifestResourceStream(ProductVersionResource))
+                    {
+                        if (stream == null)
+                        {
+                            return "u";
+                        }
+
+                        using (var reader = new StreamReader(stream, Encoding.UTF8))
+                        {
+                            var version = reader.ReadLine();
+                            if (string.IsNullOrEmpty(version) || version == "n" || version.Length > 128)
+                            {
+                                return "u";
+                            }
+
+                            foreach (var character in version)
+                            {
+                                if (char.IsControl(character))
+                                {
+                                    return "u";
+                                }
+                            }
+
+                            return Uri.EscapeDataString(version).Replace("%2B", "+");
+                        }
+                    }
+                }
+                catch (IOException)
+                {
+                    return "u";
+                }
+                catch (UriFormatException)
+                {
+                    return "u";
+                }
+            }
+
+            return "";
         }
 
         public static string Resolve(UserAgent requestConfig, UserAgent clientConfig)
