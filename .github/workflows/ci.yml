@@ -8,22 +8,19 @@ on:
 
 jobs:
   build:
-
-    runs-on: ubuntu-20.04
-
+    runs-on: ubuntu-22.04
     steps:
     - uses: actions/checkout@v4
-    - name: Setup .NET Core
+    - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '2.x'
-    - name: install altcover
-      run: dotnet tool install --global altcover.visualizer --version 8.6.14
-    - name: Install dependencies
-      run: cd aliyun-net-sdk-core.Tests/ && dotnet add package AltCover --version 8.6.14 && cd ../ && dotnet restore && dotnet build
+        dotnet-version: '8.x'
+    - name: Build production targets
+      run: dotnet build aliyun-net-sdk-core/aliyun-net-sdk-core.vs2017.csproj
     - name: Test
-      run: dotnet test aliyun-net-sdk-core.Tests/ /p:AltCover=true
+      run: dotnet test aliyun-net-sdk-core.Tests/ --collect:"XPlat Code Coverage" --results-directory TestResults
     - name: Upload Coverage Report
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@v5
       with:
-        token: ${{ secrets.CODECOV_TOKEN }} # required
+        token: ${{ secrets.CODECOV_TOKEN }}
+        files: TestResults/**/coverage.cobertura.xml
