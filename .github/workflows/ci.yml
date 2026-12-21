@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ master ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -24,3 +27,45 @@ jobs:
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         files: TestResults/**/coverage.cobertura.xml
+
+  oidc:
+    name: OIDC integration
+    if: github.repository == 'aliyun/aliyun-openapi-net-sdk' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ALIBABA_CLOUD_OIDC_PROVIDER_ARN: ${{ vars.SDK_CI_OIDC_PROVIDER_ARN }}
+      ALIBABA_CLOUD_ROLE_ARN: ${{ vars.SDK_CI_ROLE_ARN }}
+      ALIBABA_CLOUD_ROLE_SESSION_NAME: sdk-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.x'
+      - run: dotnet build aliyun-net-sdk-core.Tests/
+      - name: Check role configuration
+        run: |
+          test -n "$ALIBABA_CLOUD_OIDC_PROVIDER_ARN"
+          test -n "$ALIBABA_CLOUD_ROLE_ARN"
+      - name: Request a GitHub ID token
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const fs = require('node:fs/promises');
+            const path = require('node:path');
+            const token = await core.getIDToken('sts.aliyuncs.com');
+            const file = path.join(process.env.RUNNER_TEMP, 'sdk-oidc-token');
+            await fs.writeFile(file, token, { mode: 0o600, flag: 'wx' });
+      - name: Test the SDK OIDC provider
+        env:
+          ALIBABA_CLOUD_OIDC_TOKEN_FILE: ${{ runner.temp }}/sdk-oidc-token
+          SDK_OIDC_INTEGRATION: '1'
+        run: dotnet test aliyun-net-sdk-core.Tests/ --no-build --filter FullyQualifiedName~GitHubOidcTest
+      - name: Remove temporary token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sdk-oidc-token"
