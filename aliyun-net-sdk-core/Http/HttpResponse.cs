@@ -254,8 +254,9 @@ namespace Aliyun.Acs.Core.Http
                 httpWebRequest.Headers.Add(header.Key, header.Value);
             }
 
-            if ((request.Method == MethodType.POST || request.Method == MethodType.PUT) && request.Content != null)
+            if (request.Method.AllowsBody() && request.Content != null)
             {
+                httpWebRequest.ContentLength = request.Content.Length;
                 using (var stream = httpWebRequest.GetRequestStream())
                 {
                     stream.Write(request.Content, 0, request.Content.Length);

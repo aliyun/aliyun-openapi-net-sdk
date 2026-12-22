@@ -71,24 +71,25 @@ namespace Aliyun.Acs.Core
                 throw new ArgumentException("V3/V4 requires a matching HMAC signer");
             if (signer is ModernHmacSigner && signer.GetSignerVersion() != (version == Auth.SignatureVersion.V4 ? "4.0" : "3.0"))
                 throw new ArgumentException("Signer does not match the selected signature version");
-            if (BodyParameters != null && BodyParameters.Count > 0)
+            if (Method.AllowsBody() && BodyParameters != null && BodyParameters.Count > 0)
             {
                 if (ContentType == FormatType.JSON)
                     SetContent(System.Text.Encoding.UTF8.GetBytes(Newtonsoft.Json.JsonConvert.SerializeObject(BodyParameters)), "UTF-8", FormatType.JSON);
                 else
                     SetContent(ParameterHelper.GetFormData(BodyParameters), "UTF-8", FormatType.FORM);
             }
-            var payload = Method == MethodType.POST || Method == MethodType.PUT ? (Content ?? new byte[0]) : new byte[0];
+            var payload = Method.AllowsBody() ? (Content ?? new byte[0]) : new byte[0];
             var headers = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var entry in Headers)
             {
                 var key = entry.Key.ToLowerInvariant();
                 string previous;
                 if (entry.Value == null || (signingCredentialHeaders.TryGetValue(key, out previous) && previous == entry.Value)) continue;
+                if (key == "accept" && entry.Value == AcceptFormat.ToString()) continue;
                 headers[key] = headers.ContainsKey(key) ? headers[key] + "," + entry.Value.Trim() : entry.Value.Trim();
             }
             string accept;
-            if (!headers.TryGetValue("accept", out accept) || accept == AcceptFormat.ToString())
+            if (!headers.TryGetValue("accept", out accept))
                 headers["accept"] = ParameterHelper.FormatTypeToString(format ?? AcceptFormat);
             signingCredentialHeaders.Clear();
             headers.Remove("authorization");

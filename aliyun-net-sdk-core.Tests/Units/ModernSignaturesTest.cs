@@ -131,8 +131,13 @@ namespace Aliyun.Acs.Core.Tests.Units
             Assert.False(client.Sent.Headers.ContainsKey("authorization"));
         }
 
-        [Fact]
-        public void SignedHeadersAndUtf8BodySurviveTheRealHttpTransport()
+        [Theory]
+        [InlineData(MethodType.POST)]
+        [InlineData(MethodType.PUT)]
+        [InlineData(MethodType.DELETE)]
+        [InlineData(MethodType.PATCH)]
+        [InlineData(MethodType.GET)]
+        public void SignedHeadersAndPayloadSurviveTheRealHttpTransport(MethodType method)
         {
             foreach (var version in new[] { SignatureVersion.V3, SignatureVersion.V4 })
             {
@@ -141,36 +146,50 @@ namespace Aliyun.Acs.Core.Tests.Units
                 using (var server = new HttpListener())
                 {
                     server.Prefixes.Add("http://127.0.0.1:" + port + "/"); server.Start();
-                    var body = Encoding.UTF8.GetBytes("{\"text\":\"测试\"}");
+                    var body = method == MethodType.GET ? new byte[0] : Encoding.UTF8.GetBytes("{\"text\":\"测试\"}");
                     var responseTask = Task.Run(() =>
                     {
                         var context = server.GetContext();
                         using (var bytes = new MemoryStream())
                         {
                             context.Request.InputStream.CopyTo(bytes);
-                            Assert.Equal(body, bytes.ToArray());
-                            Assert.Equal("application/json", context.Request.ContentType);
-                            Assert.Equal("127.0.0.1:" + port, context.Request.Headers["Host"]);
-                            Assert.Equal("application/json", context.Request.Headers["Accept"]);
-                            Assert.NotNull(context.Request.Headers["Date"]);
-                            using (var digest = SHA256.Create())
-                                Assert.Equal(BitConverter.ToString(digest.ComputeHash(bytes.ToArray())).Replace("-", "").ToLowerInvariant(), context.Request.Headers["x-acs-content-sha256"]);
-                            using (var digest = MD5.Create())
-                                Assert.Equal(Convert.ToBase64String(digest.ComputeHash(bytes.ToArray())), context.Request.Headers["Content-MD5"]);
+                            var captured = new {
+                                Method = context.Request.HttpMethod,
+                                Body = bytes.ToArray(),
+                                context.Request.ContentType,
+                                Headers = context.Request.Headers
+                            };
+                            var payload = Encoding.UTF8.GetBytes("{\"RequestId\":\"fixture-request-id\"}");
+                            context.Response.StatusCode = 200;
+                            context.Response.ContentLength64 = payload.Length;
+                            context.Response.OutputStream.Write(payload, 0, payload.Length);
+                            context.Response.Close();
+                            return captured;
                         }
-                        var payload = Encoding.UTF8.GetBytes("{\"RequestId\":\"fixture-request-id\"}");
-                        context.Response.StatusCode = 200; context.Response.ContentLength64 = payload.Length;
-                        context.Response.OutputStream.Write(payload, 0, payload.Length); context.Response.Close();
                     });
                     try
                     {
                         var client = new DefaultAcsClient(DefaultProfile.GetProfile("test-region-1", "fixture-key", "fixture-secret")) { SignatureVersion = version, AutoRetry = false };
-                        var request = new CommonRequest { Product = "FixtureProduct", Version = "2023-01-01", Action = "FixtureAction", Domain = "127.0.0.1:" + port, Protocol = ProtocolType.HTTP, Method = MethodType.POST, TimeoutInMilliSeconds = 5000 };
+                        var request = new CommonRequest { Product = "FixtureProduct", Version = "2023-01-01", Action = "FixtureAction", Domain = "127.0.0.1:" + port, Protocol = ProtocolType.HTTP, Method = method, UriPattern = "/fixtures", TimeoutInMilliSeconds = 5000 };
                         request.AddHeadParameters("accept", "application/json");
                         request.AddHeadParameters("date", "Sat, 30 Dec 2023 01:02:03 GMT");
-                        request.SetContent(body, "UTF-8", FormatType.JSON);
+                        if (body.Length != 0) request.SetContent(body, "UTF-8", FormatType.JSON);
                         Assert.Equal(200, client.GetCommonResponse(request).HttpStatus);
                         Assert.True(responseTask.Wait(5000));
+                        var received = responseTask.Result;
+                        Assert.Equal(method.ToString(), received.Method);
+                        Assert.Equal(body, received.Body);
+                        if (body.Length != 0) Assert.Equal("application/json", received.ContentType);
+                        Assert.Equal("127.0.0.1:" + port, received.Headers["Host"]);
+                        Assert.Equal("application/json", received.Headers["Accept"]);
+                        Assert.NotNull(received.Headers["Date"]);
+                        using (var digest = SHA256.Create())
+                            Assert.Equal(BitConverter.ToString(digest.ComputeHash(received.Body)).Replace("-", "").ToLowerInvariant(), received.Headers["x-acs-content-sha256"]);
+                        if (body.Length == 0)
+                            Assert.Null(received.Headers["Content-MD5"]);
+                        else
+                            using (var digest = MD5.Create())
+                                Assert.Equal(Convert.ToBase64String(digest.ComputeHash(received.Body)), received.Headers["Content-MD5"]);
                     }
                     finally { server.Stop(); }
                 }
