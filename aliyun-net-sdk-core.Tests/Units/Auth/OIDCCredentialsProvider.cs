@@ -18,6 +18,12 @@
  */
 
 using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Threading.Tasks;
 
 using Aliyun.Acs.Core.Auth;
 using Aliyun.Acs.Core.Exceptions;
@@ -71,14 +77,64 @@ namespace Aliyun.Acs.Core.Tests.Units.Auth
             Assert.Equal("OIDCTokenFilePath  does not exist.", notExistEx.Message);
         }
 
-        [Fact]
-        public void TestRealGetCredentials()
+        [Theory]
+        [InlineData(200)]
+        [InlineData(400)]
+        public void TestGetCredentialsProcessesStsResponse(int status)
         {
             var filePath = TestHelper.GetOIDCTokenFilePath();
-            var provider = new OIDCCredentialsProvider("roleArn", "providerArn", filePath, null, "us-west-1");
-            Assert.NotNull(provider);
-            var ex = Assert.Throws<ClientException>(() => { provider.GetCredentials(); });
-            Assert.Contains("Parameter OIDCProviderArn is not valid", ex.Message);
+            var provider = new OIDCCredentialsProvider("roleArn", "providerArn", filePath, null, "fixture-region");
+            var portProbe = new TcpListener(IPAddress.Loopback, 0);
+            portProbe.Start();
+            var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
+            portProbe.Stop();
+            using (var server = new HttpListener())
+            {
+                var endpoint = "http://127.0.0.1:" + port + "/";
+                server.Prefixes.Add(endpoint);
+                server.Start();
+                // Keep the full HTTP error-handling path without depending on a remote STS service.
+                typeof(OIDCCredentialsProvider).GetField("stsEndpoint", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(provider, endpoint);
+                var response = Task.Run(() =>
+                {
+                    var context = server.GetContext();
+                    Assert.Equal("POST", context.Request.HttpMethod);
+                    using (var input = new StreamReader(context.Request.InputStream))
+                        Assert.Contains("OIDCProviderArn=providerArn", input.ReadToEnd());
+                    var bytes = Encoding.UTF8.GetBytes(status == 200
+                        ? "{\"Credentials\":{\"AccessKeyId\":\"fixture-session-key\",\"AccessKeySecret\":\"fixture-secret\",\"SecurityToken\":\"fixture-token\"}}"
+                        : "{\"Code\":\"InvalidParameter.OIDCProviderArn\",\"Message\":\"Parameter OIDCProviderArn is not valid\",\"RequestId\":\"fixture-request-id\"}");
+                    context.Response.StatusCode = status;
+                    context.Response.ContentType = "application/json";
+                    context.Response.ContentLength64 = bytes.Length;
+                    context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                    context.Response.Close();
+                });
+                try
+                {
+                    if (status == 200)
+                    {
+                        var credentials = Assert.IsType<BasicSessionCredentials>(provider.GetCredentials());
+                        Assert.Equal("fixture-session-key", credentials.GetAccessKeyId());
+                        Assert.Equal("fixture-token", credentials.GetSessionToken());
+                        Assert.True(response.Wait(5000));
+                        server.Stop();
+                        Assert.Same(credentials, provider.GetCredentials());
+                    }
+                    else
+                    {
+                        var ex = Assert.Throws<ClientException>(() => provider.GetCredentials());
+                        Assert.Contains("Parameter OIDCProviderArn is not valid", ex.Message);
+                        Assert.Contains("fixture-request-id", ex.Message);
+                        Assert.True(response.Wait(5000));
+                    }
+                }
+                finally
+                {
+                    server.Stop();
+                }
+            }
         }
 
         [Fact]

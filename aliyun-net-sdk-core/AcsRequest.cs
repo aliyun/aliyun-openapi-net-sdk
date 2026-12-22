@@ -48,6 +48,9 @@ namespace Aliyun.Acs.Core
 
         private string regionId;
 
+        public SignatureVersion? SysSignatureVersion { get; set; }
+        public string SysEndpointSuffix { get; set; }
+        private Dictionary<string, string> signingCredentialHeaders = new Dictionary<string, string>();
         public string StringToSign;
         private UserAgent userAgentConfig;
 
@@ -56,6 +59,90 @@ namespace Aliyun.Acs.Core
             DictionaryUtil.Add(Headers, "x-sdk-client", "Net/2.0.0");
             DictionaryUtil.Add(Headers, "x-sdk-invoke-type", "normal");
             Product = product;
+        }
+
+        internal AcsRequest<T> CopyForSigning()
+        {
+            // Keep the concrete product request type and its business properties.
+            // Signers mutate headers and query parameters, so detach those collections.
+            var copy = (AcsRequest<T>)MemberwiseClone();
+            copy.Headers = Headers == null ? null : new Dictionary<string, string>(Headers, Headers.Comparer);
+            copy.QueryParameters = QueryParameters == null
+                ? null
+                : new Dictionary<string, string>(QueryParameters, QueryParameters.Comparer);
+            copy.signingCredentialHeaders = new Dictionary<string, string>(signingCredentialHeaders);
+            return copy;
+        }
+
+        protected HttpRequest SignModernRequest(Signer signer, AlibabaCloudCredentials credentials,
+            FormatType? format, ProductDomain domain, string path, bool rpc)
+        {
+            var version = SysSignatureVersion.Value;
+            if (version == Auth.SignatureVersion.V4 && string.IsNullOrEmpty(Product))
+                throw new ArgumentException("Signature V4 requires the request product code");
+            if (signer != null && !(signer is ModernHmacSigner) && !(credentials is BearerTokenCredential))
+                throw new ArgumentException("V3/V4 requires a matching HMAC signer");
+            if (signer is ModernHmacSigner && signer.GetSignerVersion() != (version == Auth.SignatureVersion.V4 ? "4.0" : "3.0"))
+                throw new ArgumentException("Signer does not match the selected signature version");
+            if (Method.AllowsBody() && BodyParameters != null && BodyParameters.Count > 0)
+            {
+                if (ContentType == FormatType.JSON)
+                    SetContent(System.Text.Encoding.UTF8.GetBytes(Newtonsoft.Json.JsonConvert.SerializeObject(BodyParameters)), "UTF-8", FormatType.JSON);
+                else
+                    SetContent(ParameterHelper.GetFormData(BodyParameters), "UTF-8", FormatType.FORM);
+            }
+            var payload = Method.AllowsBody() ? (Content ?? new byte[0]) : new byte[0];
+            var headers = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var entry in Headers)
+            {
+                var key = entry.Key.ToLowerInvariant();
+                string previous;
+                if (entry.Value == null || (signingCredentialHeaders.TryGetValue(key, out previous) && previous == entry.Value)) continue;
+                if (key == "accept" && entry.Value == AcceptFormat.ToString()) continue;
+                headers[key] = headers.ContainsKey(key) ? headers[key] + "," + entry.Value.Trim() : entry.Value.Trim();
+            }
+            string accept;
+            if (!headers.TryGetValue("accept", out accept))
+                headers["accept"] = ParameterHelper.FormatTypeToString(format ?? AcceptFormat);
+            signingCredentialHeaders.Clear();
+            headers.Remove("authorization");
+            headers.Remove("x-acs-content-sm3");
+            headers["host"] = domain.DomainName;
+            headers["x-acs-date"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
+            headers["x-acs-signature-nonce"] = Guid.NewGuid().ToString();
+            if (Version != null) headers["x-acs-version"] = Version;
+            if (ActionName != null) headers["x-acs-action"] = ActionName;
+            headers["x-acs-content-sha256"] = ModernHmacSigner.Hash(payload);
+            var session = credentials as BasicSessionCredentials;
+            if (signer != null && session != null && session.GetSessionToken() != null)
+            {
+                signingCredentialHeaders["x-acs-security-token"] = session.GetSessionToken();
+                signingCredentialHeaders["x-acs-accesskey-id"] = credentials.GetAccessKeyId();
+                foreach (var entry in signingCredentialHeaders) headers[entry.Key] = entry.Value;
+            }
+            var query = new Dictionary<string, string>(QueryParameters);
+            if (rpc && !string.IsNullOrEmpty(RegionId) && !query.ContainsKey("RegionId") && !BodyParameters.ContainsKey("RegionId"))
+                query["RegionId"] = RegionId;
+            var queryString = ModernSignatureComposer.Query(query, version);
+            path = string.IsNullOrEmpty(path) ? "/" : path;
+            // Uri normalizes the path exactly as the HTTP transport will send it.
+            var target = new Uri(Protocol.ToString().ToLowerInvariant() + "://" + domain.DomainName + path);
+            path = target.AbsolutePath;
+            if (signer != null && credentials != null)
+            {
+                var bearer = credentials as BearerTokenCredential;
+                if (bearer != null) headers["authorization"] = "Bearer " + bearer.GetBearerToken();
+                else
+                {
+                    StringToSign = ModernSignatureComposer.CanonicalRequest(Method, path, queryString, headers, payload);
+                    headers["authorization"] = ModernSignatureComposer.Authorization(version, credentials,
+                        headers["x-acs-date"].Substring(0, 10).Replace("-", ""),
+                        ModernSignatureComposer.GetRegion(domain.DomainName, RegionId, SysEndpointSuffix), Product, headers, StringToSign);
+                }
+            }
+            Headers = headers;
+            Url = target.GetLeftPart(UriPartial.Authority) + path + (queryString.Length == 0 ? "" : "?" + queryString);
+            return this;
         }
 
         public virtual string Product { get; set; }

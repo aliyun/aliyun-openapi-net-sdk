@@ -218,29 +218,45 @@ namespace Aliyun.Acs.Core.Http
 
             foreach (var header in request.Headers)
             {
-                if (header.Key.Equals("Content-Length"))
+                if (header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
                 {
                     httpWebRequest.ContentLength = long.Parse(header.Value);
                     continue;
                 }
 
-                if (header.Key.Equals("Content-Type"))
+                if (header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
                 {
                     httpWebRequest.ContentType = header.Value;
                     continue;
                 }
 
-                if (header.Key.Equals("User-Agent"))
+                if (header.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
                 {
                     httpWebRequest.UserAgent = header.Value;
                     continue;
                 }
 
+                if (header.Key.Equals("host", StringComparison.OrdinalIgnoreCase))
+                {
+                    httpWebRequest.Host = header.Value;
+                    continue;
+                }
+                if (header.Key.Equals("accept", StringComparison.OrdinalIgnoreCase))
+                {
+                    httpWebRequest.Accept = header.Value;
+                    continue;
+                }
+                if (header.Key.Equals("date", StringComparison.OrdinalIgnoreCase))
+                {
+                    httpWebRequest.Date = Convert.ToDateTime(header.Value);
+                    continue;
+                }
                 httpWebRequest.Headers.Add(header.Key, header.Value);
             }
 
-            if ((request.Method == MethodType.POST || request.Method == MethodType.PUT) && request.Content != null)
+            if (request.Method.AllowsBody() && request.Content != null)
             {
+                httpWebRequest.ContentLength = request.Content.Length;
                 using (var stream = httpWebRequest.GetRequestStream())
                 {
                     stream.Write(request.Content, 0, request.Content.Length);

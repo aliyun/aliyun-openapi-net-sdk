@@ -18,8 +18,16 @@
  */
 
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
 
+using Aliyun.Acs.Core.Auth;
+using Aliyun.Acs.Core.Exceptions;
 using Aliyun.Acs.Core.Regions;
+using Aliyun.Acs.Core.Regions.Endpoints;
+using Aliyun.Acs.Core.Regions.Location;
 
 using Xunit;
 
@@ -27,6 +35,83 @@ namespace Aliyun.Acs.Core.Tests.Units.Regions
 {
     public class EndpointTest
     {
+        [Fact]
+        public void ResolverKeepsProductsAndRegionalEntriesDistinctWhenUpdatingAnEndpoint()
+        {
+            var resolver = new EndpointResolve();
+            resolver.AddEndpoint("fixture", "test-region-1", "FixtureProduct", "one.example.test", true);
+            resolver.AddEndpoint("fixture", "test-region-1", "OtherProduct", "other.example.test", true);
+            resolver.AddEndpoint("fixture", "test-region-2", "FixtureProduct", "two.example.test", true);
+            resolver.AddEndpoint("fixture", "test-region-1", "FixtureProduct", "updated.example.test", true);
+
+            var first = resolver.Resolve("FixtureProduct", "test-region-1", null, null, null, null);
+            Assert.Equal("updated.example.test", Endpoint.FindProductDomain("test-region-1", "FixtureProduct", first).DomainName);
+            Assert.Equal("other.example.test", Endpoint.FindProductDomain("test-region-1", "OtherProduct", first).DomainName);
+            Assert.Equal("two.example.test", Endpoint.FindProductDomain("test-region-2", "FixtureProduct", first).DomainName);
+            Assert.Null(Endpoint.FindProductDomain("test-region-2", "OtherProduct", first));
+        }
+
+        [Fact]
+        public void ResolvingAKnownProductAgainLoadsTheNewRegionalEndpoint()
+        {
+            var resolver = new EndpointResolve();
+            var first = resolver.Resolve("Ecs", "cn-hangzhou", null, null, null, null);
+            Assert.Equal("ecs-cn-hangzhou.aliyuncs.com", Endpoint.FindProductDomain("cn-hangzhou", "Ecs", first).DomainName);
+            var second = resolver.Resolve("Ecs", "cn-zhangjiakou", null, null, null, null);
+            Assert.Equal("ecs.cn-zhangjiakou.aliyuncs.com", Endpoint.FindProductDomain("cn-zhangjiakou", "Ecs", second).DomainName);
+
+            resolver.AddEndpoint("FixtureProduct", "test-region-1", "FixtureProduct", "one.example.test");
+            var invalid = Assert.Throws<ClientException>(
+                () => resolver.Resolve("FixtureProduct", "fixture-unknown-region", null, null, null, null));
+            Assert.Equal("SDK.InvalidRegionId", invalid.ErrorCode);
+            Assert.Null(Endpoint.FindProductDomain("fixture-unknown-region", "FixtureProduct", second));
+        }
+
+        [Fact]
+        public async Task ResolverCachesTheMatchingEndpointFromTheLocationService()
+        {
+            var portProbe = new TcpListener(IPAddress.Loopback, 0);
+            portProbe.Start();
+            var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
+            portProbe.Stop();
+            using (var server = new HttpListener())
+            {
+                server.Prefixes.Add("http://127.0.0.1:" + port + "/");
+                server.Start();
+                var remote = Task.Run(() =>
+                {
+                    var context = server.GetContext();
+                    var query = context.Request.QueryString;
+                    var bytes = Encoding.UTF8.GetBytes(
+                        "{\"Endpoints\":{\"Endpoint\":[{\"Id\":\"test-region-1\",\"Type\":\"internal\",\"Endpoint\":\"internal.example.test\"}," +
+                        "{\"Id\":\"test-region-1\",\"Type\":\"openAPI\",\"Endpoint\":\"public.example.test\"}]}}");
+                    context.Response.ContentType = "application/json; charset=utf-8";
+                    context.Response.StatusCode = 200;
+                    context.Response.ContentLength64 = bytes.Length;
+                    context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                    context.Response.Close();
+                    return query;
+                });
+
+                var resolver = new EndpointResolve();
+                var profile = new LocationConfig("cn-hangzhou", "Location", "127.0.0.1:" + port);
+                var credentials = new Credential("fixture-key", "fixture-secret");
+                var endpoints = await Task.Run(
+                    () => resolver.Resolve("FixtureProduct", "test-region-1", "fixture-service", null, credentials, profile)
+                ).WaitAsync(System.TimeSpan.FromSeconds(5));
+                Assert.Equal("public.example.test", Endpoint.FindProductDomain("test-region-1", "FixtureProduct", endpoints).DomainName);
+                var query = await remote.WaitAsync(System.TimeSpan.FromSeconds(5));
+                Assert.Equal("DescribeEndpoints", query["Action"]);
+                Assert.Equal("fixture-service", query["ServiceCode"]);
+                Assert.Equal("test-region-1", query["Id"]);
+                Assert.Equal("openAPI", query["Type"]);
+
+                server.Stop();
+                var cached = resolver.Resolve("FixtureProduct", "test-region-1", "fixture-service", null, credentials, profile);
+                Assert.Equal("public.example.test", Endpoint.FindProductDomain("test-region-1", "FixtureProduct", cached).DomainName);
+            }
+        }
+
         [Fact]
         public void FindProductDomain1()
         {
