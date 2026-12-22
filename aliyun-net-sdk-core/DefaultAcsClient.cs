@@ -136,10 +136,41 @@ namespace Aliyun.Acs.Core
         // The zero value preserves the existing signing protocol.
         public SignatureVersion SignatureVersion { get; set; }
         public string EndpointSuffix { get; set; }
-        private void ResolveSigningOptions<T>(AcsRequest<T> request) where T : AcsResponse
+        private AcsRequest<T> PrepareSigningRequest<T>(AcsRequest<T> request, string regionId) where T : AcsResponse
         {
-            if (!request.SysSignatureVersion.HasValue) request.SysSignatureVersion = SignatureVersion;
-            if (request.SysEndpointSuffix == null) request.SysEndpointSuffix = EndpointSuffix;
+            var prepared = request.CopyForSigning();
+            prepared.SysSignatureVersion = request.SysSignatureVersion ?? SignatureVersion;
+            prepared.SysEndpointSuffix = request.SysEndpointSuffix ?? EndpointSuffix;
+            if (prepared.RegionId == null)
+            {
+                prepared.RegionId = regionId;
+            }
+            if (prepared.ProductDomain == null)
+            {
+                prepared.ProductDomain = EndpointUserConfig.GetProductDomain(prepared.Product, prepared.RegionId);
+                if (prepared.ProductDomain == null)
+                {
+                    prepared.SetProductDomain();
+                }
+            }
+            return prepared;
+        }
+
+        private HttpResponse SendSigningRequest<T>(AcsRequest<T> request, AcsRequest<T> prepared, bool autoRetry,
+            int maxRetryNumber, AlibabaCloudCredentials credentials, FormatType? format, List<Endpoint> endpoints)
+            where T : AcsResponse
+        {
+            var signer = Signer.GetSigner(credentials, prepared.SysSignatureVersion.Value);
+            try
+            {
+                return DoAction(prepared, autoRetry, maxRetryNumber, prepared.RegionId, credentials, signer, format, endpoints);
+            }
+            finally
+            {
+                // The original request still supplies diagnostics for response parsing.
+                request.StringToSign = prepared.StringToSign;
+                request.Url = prepared.Url;
+            }
         }
 
         public CommonResponse GetCommonResponse(CommonRequest request)
@@ -180,35 +211,21 @@ namespace Aliyun.Acs.Core
         public HttpResponse DoAction<T>(AcsRequest<T> request, string regionId, Credential credential)
         where T : AcsResponse
         {
-            ResolveSigningOptions(request);
-            var signer = Signer.GetSigner(new LegacyCredentials(credential), request.SysSignatureVersion.Value);
+            var prepared = PrepareSigningRequest(request, regionId);
             FormatType? format = null;
-            if (null == request.RegionId)
-            {
-                request.RegionId = regionId;
-            }
-
-            if (request.ProductDomain == null)
-            {
-                request.ProductDomain = EndpointUserConfig.GetProductDomain(request.Product, request.RegionId);
-                if (request.ProductDomain == null)
-                {
-                    request.SetProductDomain();
-                }
-            }
-
             List<Endpoint> endpoints = null;
             if (null != clientProfile)
             {
                 format = clientProfile.GetFormat();
-                if (request.ProductDomain == null)
+                if (prepared.ProductDomain == null)
                 {
-                    endpoints = clientProfile.GetEndpoints(request.Product, request.RegionId, request.LocationProduct,
-                        request.LocationEndpointType);
+                    endpoints = clientProfile.GetEndpoints(prepared.Product, prepared.RegionId, prepared.LocationProduct,
+                        prepared.LocationEndpointType);
                 }
             }
 
-            return DoAction(request, AutoRetry, MaxRetryNumber, request.RegionId, credential, signer, format, endpoints);
+            return SendSigningRequest(request, prepared, AutoRetry, MaxRetryNumber, new LegacyCredentials(credential),
+                format, endpoints);
         }
 
         public HttpResponse DoAction<T>(AcsRequest<T> request, bool autoRetry, int maxRetryNumber, IClientProfile profile) where T : AcsResponse
@@ -218,22 +235,7 @@ namespace Aliyun.Acs.Core
                 throw new ClientException("SDK.InvalidProfile", "No active profile found.");
             }
 
-            var retry = autoRetry;
-            var retryNumber = maxRetryNumber;
-            var region = profile.GetRegionId();
-            if (null == request.RegionId)
-            {
-                request.RegionId = region;
-            }
-
-            if (request.ProductDomain == null)
-            {
-                request.ProductDomain = EndpointUserConfig.GetProductDomain(request.Product, request.RegionId);
-                if (request.ProductDomain == null)
-                {
-                    request.SetProductDomain();
-                }
-            }
+            var prepared = PrepareSigningRequest(request, profile.GetRegionId());
 
             var credentials = credentialsProvider.GetCredentials();
             if (credentials == null)
@@ -241,19 +243,17 @@ namespace Aliyun.Acs.Core
                 credentials = new DefaultCredentialProvider().GetAlibabaCloudClientCredential();
             }
 
-            ResolveSigningOptions(request);
-            var signer = Signer.GetSigner(credentials, request.SysSignatureVersion.Value);
             var format = profile.GetFormat();
             List<Endpoint> endpoints = null;
 
-            if (request.ProductDomain == null)
+            if (prepared.ProductDomain == null)
             {
-                endpoints = clientProfile.GetEndpoints(request.Product, request.RegionId,
-                    request.LocationProduct,
-                    request.LocationEndpointType);
+                endpoints = profile.GetEndpoints(prepared.Product, prepared.RegionId,
+                    prepared.LocationProduct,
+                    prepared.LocationEndpointType);
             }
 
-            return DoAction(request, retry, retryNumber, request.RegionId, credentials, signer, format, endpoints);
+            return SendSigningRequest(request, prepared, autoRetry, maxRetryNumber, credentials, format, endpoints);
         }
 
         public HttpResponse DoAction<T>(AcsRequest<T> request, bool autoRetry, int maxRetryNumber, string regionId,

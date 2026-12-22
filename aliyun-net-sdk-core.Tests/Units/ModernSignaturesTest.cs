@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Aliyun.Acs.Core.Auth;
+using Aliyun.Acs.Core.Auth.Sts;
 using Aliyun.Acs.Core.Http;
 using ProtocolType = Aliyun.Acs.Core.Http.ProtocolType;
 using Aliyun.Acs.Core.Profile;
@@ -107,7 +108,8 @@ namespace Aliyun.Acs.Core.Tests.Units
         private class CapturingClient : DefaultAcsClient
         {
             public HttpRequest Sent;
-            public CapturingClient() : base(DefaultProfile.GetProfile("test-region-1", "fixture-key", "fixture-secret")) { }
+            public CapturingClient(string regionId = "test-region-1")
+                : base(DefaultProfile.GetProfile(regionId), new BasicCredentials("fixture-key", "fixture-secret")) { }
             public override HttpResponse GetResponse(HttpRequest request)
             {
                 Sent = request;
@@ -129,6 +131,51 @@ namespace Aliyun.Acs.Core.Tests.Units
             client.GetCommonResponse(common);
             Assert.Contains("Signature=", client.Sent.Url);
             Assert.False(client.Sent.Headers.ContainsKey("authorization"));
+        }
+
+        [Fact]
+        public void ReusedTypedRequestUsesCurrentClientDefaultsAndKeepsExplicitOverrides()
+        {
+            var request = new AssumeRoleRequest
+            {
+                Method = MethodType.GET,
+                RoleSessionName = "fixture-session"
+            };
+            request.SetEndpoint("sts.test-region-2.custom.example.test");
+            var legacy = new CapturingClient { EndpointSuffix = "example.test" };
+            var modern = new CapturingClient(null)
+            {
+                SignatureVersion = SignatureVersion.V4,
+                EndpointSuffix = "custom.example.test"
+            };
+
+            legacy.GetAcsResponse(request);
+            Assert.Contains("Signature=", legacy.Sent.Url);
+            Assert.False(legacy.Sent.Headers.ContainsKey("authorization"));
+
+            modern.GetAcsResponse(request);
+            Assert.StartsWith("ACS4-HMAC-SHA256", modern.Sent.Headers["authorization"]);
+            Assert.Contains("/test-region-2/Sts/aliyun_v4_request", modern.Sent.Headers["authorization"]);
+            Assert.Contains("RoleSessionName=fixture-session", modern.Sent.Url);
+            Assert.DoesNotContain("Signature=", modern.Sent.Url);
+
+            legacy.GetAcsResponse(request);
+            Assert.Contains("Signature=", legacy.Sent.Url);
+            Assert.False(legacy.Sent.Headers.ContainsKey("authorization"));
+            Assert.Null(request.SysSignatureVersion);
+            Assert.Null(request.SysEndpointSuffix);
+            Assert.Null(request.RegionId);
+
+            request.SysEndpointSuffix = "example.test";
+            modern.GetAcsResponse(request);
+            Assert.Contains("/center/Sts/aliyun_v4_request", modern.Sent.Headers["authorization"]);
+
+            request.SysSignatureVersion = SignatureVersion.V1;
+            modern.GetAcsResponse(request);
+            Assert.Contains("Signature=", modern.Sent.Url);
+            Assert.False(modern.Sent.Headers.ContainsKey("authorization"));
+            Assert.Equal(SignatureVersion.V1, request.SysSignatureVersion);
+            Assert.Equal("example.test", request.SysEndpointSuffix);
         }
 
         [Theory]

@@ -50,7 +50,7 @@ namespace Aliyun.Acs.Core
 
         public SignatureVersion? SysSignatureVersion { get; set; }
         public string SysEndpointSuffix { get; set; }
-        private readonly Dictionary<string, string> signingCredentialHeaders = new Dictionary<string, string>();
+        private Dictionary<string, string> signingCredentialHeaders = new Dictionary<string, string>();
         public string StringToSign;
         private UserAgent userAgentConfig;
 
@@ -59,6 +59,19 @@ namespace Aliyun.Acs.Core
             DictionaryUtil.Add(Headers, "x-sdk-client", "Net/2.0.0");
             DictionaryUtil.Add(Headers, "x-sdk-invoke-type", "normal");
             Product = product;
+        }
+
+        internal AcsRequest<T> CopyForSigning()
+        {
+            // Keep the concrete product request type and its business properties.
+            // Signers mutate headers and query parameters, so detach those collections.
+            var copy = (AcsRequest<T>)MemberwiseClone();
+            copy.Headers = Headers == null ? null : new Dictionary<string, string>(Headers, Headers.Comparer);
+            copy.QueryParameters = QueryParameters == null
+                ? null
+                : new Dictionary<string, string>(QueryParameters, QueryParameters.Comparer);
+            copy.signingCredentialHeaders = new Dictionary<string, string>(signingCredentialHeaders);
+            return copy;
         }
 
         protected HttpRequest SignModernRequest(Signer signer, AlibabaCloudCredentials credentials,
