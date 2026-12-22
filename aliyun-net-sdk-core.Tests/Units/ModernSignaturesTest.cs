@@ -8,12 +8,14 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Aliyun.Acs.Core.Auth;
 using Aliyun.Acs.Core.Auth.Sts;
+using Aliyun.Acs.Core.Exceptions;
 using Aliyun.Acs.Core.Http;
 using ProtocolType = Aliyun.Acs.Core.Http.ProtocolType;
 using Aliyun.Acs.Core.Profile;
 using Aliyun.Acs.Core.Regions;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json;
+using Moq;
 using Xunit;
 
 namespace Aliyun.Acs.Core.Tests.Units
@@ -108,12 +110,16 @@ namespace Aliyun.Acs.Core.Tests.Units
         private class CapturingClient : DefaultAcsClient
         {
             public HttpRequest Sent;
+            public Func<HttpRequest, HttpResponse> Respond;
             public CapturingClient(string regionId = "test-region-1")
                 : base(DefaultProfile.GetProfile(regionId), new BasicCredentials("fixture-key", "fixture-secret")) { }
+            public CapturingClient(AlibabaCloudCredentialsProvider provider)
+                : base(DefaultProfile.GetProfile("test-region-1"), provider) { }
             public override HttpResponse GetResponse(HttpRequest request)
             {
                 Sent = request;
-                return new HttpResponse { Status = 200, Content = Encoding.UTF8.GetBytes("{}"), ContentType = FormatType.JSON };
+                return Respond?.Invoke(request) ??
+                    new HttpResponse { Status = 200, Content = Encoding.UTF8.GetBytes("{}"), ContentType = FormatType.JSON };
             }
         }
 
@@ -143,7 +149,7 @@ namespace Aliyun.Acs.Core.Tests.Units
             };
             request.SetEndpoint("sts.test-region-2.custom.example.test");
             var legacy = new CapturingClient { EndpointSuffix = "example.test" };
-            var modern = new CapturingClient(null)
+            var modern = new CapturingClient(regionId: null)
             {
                 SignatureVersion = SignatureVersion.V4,
                 EndpointSuffix = "custom.example.test"
@@ -176,6 +182,111 @@ namespace Aliyun.Acs.Core.Tests.Units
             Assert.False(modern.Sent.Headers.ContainsKey("authorization"));
             Assert.Equal(SignatureVersion.V1, request.SysSignatureVersion);
             Assert.Equal("example.test", request.SysEndpointSuffix);
+        }
+
+        [Fact]
+        public void ExplicitCredentialsAndRegionSelectTheEndpointAndV4ScopeForEachSend()
+        {
+            var client = new CapturingClient("cn-shanghai") { SignatureVersion = SignatureVersion.V4 };
+            var request = new CommonRpcRequest("Ecs") { Version = "2014-05-26", ActionName = "DescribeRegions", Method = MethodType.GET };
+            foreach (var region in new[] { "cn-hangzhou", "cn-zhangjiakou" })
+            {
+                var key = "fixture-" + region;
+                var response = client.DoAction(request, region, new Credential(key, "fixture-secret"));
+                Assert.Equal(200, response.Status);
+                Assert.Equal(region == "cn-hangzhou" ? "ecs-cn-hangzhou.aliyuncs.com" : "ecs.cn-zhangjiakou.aliyuncs.com",
+                    client.Sent.Headers["host"]);
+                Assert.Contains("Credential=" + key + "/", client.Sent.Headers["authorization"]);
+                Assert.Contains("/" + region + "/Ecs/aliyun_v4_request", client.Sent.Headers["authorization"]);
+                Assert.Null(request.RegionId);
+                Assert.Null(request.ProductDomain);
+            }
+        }
+
+        [Theory]
+        [InlineData(true, "SDK.InvalidAccessKeySecret")]
+        [InlineData(false, "SignatureDoesNotMatch")]
+        public void SignatureErrorsUseTheCanonicalRequestFromTheCurrentSend(bool matchingCanonical, string errorCode)
+        {
+            var client = new CapturingClient { SignatureVersion = SignatureVersion.V4 };
+            var request = new AssumeRoleRequest { RoleSessionName = "fixture-session" };
+            request.SetEndpoint("sts.example.test");
+            client.Respond = sent =>
+            {
+                var signed = (AssumeRoleRequest)sent;
+                var serverCanonical = matchingCanonical ? signed.StringToSign : "different canonical request";
+                return new HttpResponse
+                {
+                    Status = 400,
+                    ContentType = FormatType.JSON,
+                    Content = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        Code = "SignatureDoesNotMatch",
+                        Message = "string to sign is:" + serverCanonical,
+                        RequestId = "fixture-request-id"
+                    }))
+                };
+            };
+            var error = Assert.Throws<ClientException>(() => client.GetAcsResponse(request));
+            Assert.Equal(errorCode, error.ErrorCode);
+            Assert.Equal("fixture-request-id", error.RequestId);
+            Assert.Equal(((AssumeRoleRequest)client.Sent).StringToSign, request.StringToSign);
+            Assert.Equal(client.Sent.Url, request.Url);
+        }
+
+        [Fact]
+        public void MissingProfileFailsBeforeSigningOrSending()
+        {
+            var client = new CapturingClient { SignatureVersion = SignatureVersion.V4 };
+            var request = new AssumeRoleRequest();
+            var error = Assert.Throws<ClientException>(() => client.DoAction(request, (IClientProfile)null));
+            Assert.Equal("SDK.InvalidProfile", error.ErrorCode);
+            Assert.Null(client.Sent);
+            Assert.Null(request.SysSignatureVersion);
+        }
+
+        [Fact]
+        public void V4ResponseWithoutAnErrorCodeStillExposesItsHttpStatus()
+        {
+            var client = new CapturingClient { SignatureVersion = SignatureVersion.V4 };
+            var response = new HttpResponse
+            {
+                Status = 400,
+                ContentType = FormatType.JSON,
+                Content = Encoding.UTF8.GetBytes("{\"Message\":\"fixture request rejected\"}")
+            };
+            client.Respond = sent => response;
+            var request = new AssumeRoleRequest();
+            request.SetEndpoint("sts.example.test");
+            var result = client.GetAcsResponse(request);
+            Assert.Same(response, result.HttpResponse);
+            Assert.StartsWith("ACS4-HMAC-SHA256", client.Sent.Headers["authorization"]);
+        }
+
+        [Fact]
+        public void MissingProviderCredentialsFallBackToTheDefaultChainForV4()
+        {
+            const string accessKey = "ALIBABA_CLOUD_ACCESS_KEY_ID";
+            const string secret = "ALIBABA_CLOUD_ACCESS_KEY_SECRET";
+            var previousKey = Environment.GetEnvironmentVariable(accessKey);
+            var previousSecret = Environment.GetEnvironmentVariable(secret);
+            try
+            {
+                Environment.SetEnvironmentVariable(accessKey, "fixture-default-key");
+                Environment.SetEnvironmentVariable(secret, "fixture-default-secret");
+                var provider = new Mock<AlibabaCloudCredentialsProvider>();
+                var client = new CapturingClient(provider.Object) { SignatureVersion = SignatureVersion.V4 };
+                var request = new AssumeRoleRequest();
+                request.SetEndpoint("sts.example.test");
+                client.DoAction(request);
+                Assert.Contains("ACS4-HMAC-SHA256 Credential=fixture-default-key/", client.Sent.Headers["authorization"]);
+                provider.Verify(x => x.GetCredentials(), Times.Once);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(accessKey, previousKey);
+                Environment.SetEnvironmentVariable(secret, previousSecret);
+            }
         }
 
         [Theory]

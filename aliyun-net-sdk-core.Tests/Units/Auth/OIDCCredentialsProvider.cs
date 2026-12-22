@@ -77,8 +77,10 @@ namespace Aliyun.Acs.Core.Tests.Units.Auth
             Assert.Equal("OIDCTokenFilePath  does not exist.", notExistEx.Message);
         }
 
-        [Fact]
-        public void TestGetCredentialsPropagatesStsRejection()
+        [Theory]
+        [InlineData(200)]
+        [InlineData(400)]
+        public void TestGetCredentialsProcessesStsResponse(int status)
         {
             var filePath = TestHelper.GetOIDCTokenFilePath();
             var provider = new OIDCCredentialsProvider("roleArn", "providerArn", filePath, null, "fixture-region");
@@ -100,8 +102,10 @@ namespace Aliyun.Acs.Core.Tests.Units.Auth
                     Assert.Equal("POST", context.Request.HttpMethod);
                     using (var input = new StreamReader(context.Request.InputStream))
                         Assert.Contains("OIDCProviderArn=providerArn", input.ReadToEnd());
-                    var bytes = Encoding.UTF8.GetBytes("{\"Code\":\"InvalidParameter.OIDCProviderArn\",\"Message\":\"Parameter OIDCProviderArn is not valid\",\"RequestId\":\"fixture-request-id\"}");
-                    context.Response.StatusCode = 400;
+                    var bytes = Encoding.UTF8.GetBytes(status == 200
+                        ? "{\"Credentials\":{\"AccessKeyId\":\"fixture-session-key\",\"AccessKeySecret\":\"fixture-secret\",\"SecurityToken\":\"fixture-token\"}}"
+                        : "{\"Code\":\"InvalidParameter.OIDCProviderArn\",\"Message\":\"Parameter OIDCProviderArn is not valid\",\"RequestId\":\"fixture-request-id\"}");
+                    context.Response.StatusCode = status;
                     context.Response.ContentType = "application/json";
                     context.Response.ContentLength64 = bytes.Length;
                     context.Response.OutputStream.Write(bytes, 0, bytes.Length);
@@ -109,10 +113,22 @@ namespace Aliyun.Acs.Core.Tests.Units.Auth
                 });
                 try
                 {
-                    var ex = Assert.Throws<ClientException>(() => provider.GetCredentials());
-                    Assert.Contains("Parameter OIDCProviderArn is not valid", ex.Message);
-                    Assert.Contains("fixture-request-id", ex.Message);
-                    Assert.True(response.Wait(5000));
+                    if (status == 200)
+                    {
+                        var credentials = Assert.IsType<BasicSessionCredentials>(provider.GetCredentials());
+                        Assert.Equal("fixture-session-key", credentials.GetAccessKeyId());
+                        Assert.Equal("fixture-token", credentials.GetSessionToken());
+                        Assert.True(response.Wait(5000));
+                        server.Stop();
+                        Assert.Same(credentials, provider.GetCredentials());
+                    }
+                    else
+                    {
+                        var ex = Assert.Throws<ClientException>(() => provider.GetCredentials());
+                        Assert.Contains("Parameter OIDCProviderArn is not valid", ex.Message);
+                        Assert.Contains("fixture-request-id", ex.Message);
+                        Assert.True(response.Wait(5000));
+                    }
                 }
                 finally
                 {
