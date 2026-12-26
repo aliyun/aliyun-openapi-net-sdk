@@ -37,15 +37,26 @@ namespace Aliyun.Acs.Core.Tests.Units.Auth
         public void BuilderTest()
         {
             var cache = AuthUtils.DisableECSMetaData;
-            AuthUtils.DisableECSMetaData = true;
-            var ex = Assert.Throws<ArgumentException>(() => new InstanceProfileCredentialsProvider.Builder()
-                .RoleName("test")
-                .ReadTimeout(2000)
-                .ConnectTimeout(2000)
-                .DisableIMDSv1(false)
-                .Build());
-            Assert.Equal("IMDS credentials is disabled.", ex.Message);
-            AuthUtils.DisableECSIMDSv1 = cache;
+            try
+            {
+                AuthUtils.DisableECSMetaData = true;
+                var ex = Assert.Throws<ArgumentException>(() => new InstanceProfileCredentialsProvider.Builder().Build());
+                Assert.Equal("IMDS credentials is disabled.", ex.Message);
+
+                AuthUtils.DisableECSMetaData = false;
+                var configured = new InstanceProfileCredentialsProvider.Builder()
+                    .RoleName("fixture-role")
+                    .ReadTimeout(2000)
+                    .ConnectTimeout(2000)
+                    .DisableIMDSv1(false)
+                    .Build();
+                Assert.NotNull(configured);
+                Assert.NotNull(new InstanceProfileCredentialsProvider.Builder().Build());
+            }
+            finally
+            {
+                AuthUtils.DisableECSMetaData = cache;
+            }
         }
         
         [Fact]

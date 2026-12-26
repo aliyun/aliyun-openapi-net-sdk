@@ -26,6 +26,16 @@ namespace Aliyun.Acs.Core.Http
         POST,
         DELETE,
         HEAD,
-        OPTIONS
+        OPTIONS,
+        PATCH
+    }
+
+    internal static class MethodTypeExtensions
+    {
+        internal static bool AllowsBody(this MethodType? method)
+        {
+            return method == MethodType.POST || method == MethodType.PUT
+                || method == MethodType.DELETE || method == MethodType.PATCH;
+        }
     }
 }

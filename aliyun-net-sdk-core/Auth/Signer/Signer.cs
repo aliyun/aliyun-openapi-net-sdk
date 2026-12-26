@@ -30,6 +30,15 @@ namespace Aliyun.Acs.Core.Auth
         public abstract string GetSignerVersion();
         public abstract string GetSignerType();
 
+        public static Signer GetSigner(AlibabaCloudCredentials credentials, SignatureVersion version)
+        {
+            if (version == SignatureVersion.V1 || credentials is BearerTokenCredential)
+                return GetSigner(credentials);
+            if (credentials is KeyPairCredentials)
+                throw new System.ArgumentException("V3/V4 HMAC signing requires access key credentials");
+            return new ModernHmacSigner(version);
+        }
+
         public static Signer GetSigner(AlibabaCloudCredentials credentials)
         {
             if (credentials is BearerTokenCredential)
