@@ -49,7 +49,7 @@ namespace Aliyun.Acs.Core.Regions.Endpoints
                         {
                             foreach (var productDomain in endpoint.ProductDomains.ToList())
                             {
-                                AddEndpoint(endpoint.Name, region, product, productDomain.DomainName);
+                                StoreEndpoint(endpoint.Name, region, product, productDomain.DomainName, false, productDomain.Source);
                                 CacheTimeHelper.AddLastClearTimePerProduct(product, region, DateTime.UtcNow);
                             }
                         }
@@ -76,7 +76,7 @@ namespace Aliyun.Acs.Core.Regions.Endpoints
                         {
                             foreach (var productDomain in endpoint.ProductDomains.ToList())
                             {
-                                AddEndpoint(endpoint.Name, region, product, productDomain.DomainName);
+                                StoreEndpoint(endpoint.Name, region, product, productDomain.DomainName, false, productDomain.Source);
                                 CacheTimeHelper.AddLastClearTimePerProduct(product, region, DateTime.UtcNow);
                             }
                         }
@@ -95,6 +95,12 @@ namespace Aliyun.Acs.Core.Regions.Endpoints
         public void AddEndpoint(string endpointName, string regionId, string product, string domain,
             bool isNeverExpire = false)
         {
+            StoreEndpoint(endpointName, regionId, product, domain, isNeverExpire, "p");
+        }
+
+        private void StoreEndpoint(string endpointName, string regionId, string product, string domain,
+            bool isNeverExpire, string source)
+        {
             if (0 == _endpoints.Count)
             {
                 _endpoints = GetEndpoints(regionId, product);
@@ -105,7 +111,7 @@ namespace Aliyun.Acs.Core.Regions.Endpoints
             {
                 var regions = new HashSet<string> { regionId };
 
-                var productDomains = new List<ProductDomain> { new ProductDomain(product, domain) };
+                var productDomains = new List<ProductDomain> { new ProductDomain(product, domain) { Source = source } };
                 endpoint = new Endpoint(endpointName, regions, productDomains);
                 if (_endpoints == null)
                 {
@@ -116,7 +122,7 @@ namespace Aliyun.Acs.Core.Regions.Endpoints
             }
             else
             {
-                UpdateEndpoint(regionId, product, domain, endpoint);
+                UpdateEndpoint(regionId, product, domain, endpoint, source);
             }
 
             if (isNeverExpire)
@@ -158,7 +164,7 @@ namespace Aliyun.Acs.Core.Regions.Endpoints
             return _endpoints;
         }
 
-        private static void UpdateEndpoint(string regionId, string product, string domain, Endpoint endpoint)
+        private static void UpdateEndpoint(string regionId, string product, string domain, Endpoint endpoint, string source)
         {
             var regionIds = endpoint.RegionIds;
             regionIds.Add(regionId);
@@ -167,11 +173,12 @@ namespace Aliyun.Acs.Core.Regions.Endpoints
             var productDomain = FindProductDomain(productDomains, product);
             if (null == productDomain)
             {
-                productDomains.Add(new ProductDomain(product, domain));
+                productDomains.Add(new ProductDomain(product, domain) { Source = source });
             }
             else
             {
                 productDomain.DomainName = domain;
+                productDomain.Source = source;
             }
         }
 

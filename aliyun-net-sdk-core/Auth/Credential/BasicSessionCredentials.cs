@@ -25,6 +25,8 @@ namespace Aliyun.Acs.Core.Auth
 {
     public class BasicSessionCredentials : AlibabaCloudCredentials
     {
+        internal string Path { get; set; }
+
         private const double expireFact = 0.95;
         private readonly string accessKeyId;
         private readonly string accessKeySecret;

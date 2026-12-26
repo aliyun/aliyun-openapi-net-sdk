@@ -92,29 +92,16 @@ namespace Aliyun.Acs.Core.Tests.Units.Profile
         [Fact]
         public void GetEndpoints1()
         {
-            var regionId = "GetEndpoints.someString";
-            var productName = "ecs";
-            var productDomain = "product_domain";
-            List<Endpoint> endpoints;
-            List<ProductDomain> products;
+            const string regionId = "GetEndpoints.someString";
+            const string product = "product_name";
+            DefaultProfile.ClearProfile();
             var profile = DefaultProfile.GetProfile();
-
-            profile = DefaultProfile.GetProfile();
-
-            endpoints = profile.GetEndpoints(regionId, productName);
-
-            productName = "product_name";
-            endpoints = profile.GetEndpoints(regionId, productName);
-            foreach (var endpoint in endpoints)
-            {
-                Assert.Equal(regionId, endpoint.Name);
-                products = endpoint.ProductDomains;
-                foreach (var product in products)
-                {
-                    Assert.Equal(productName, product.ProductName);
-                    Assert.Equal(productDomain, product.DomainName);
-                }
-            }
+            profile.AddEndpoint(regionId, regionId, product, "product_domain");
+            var endpoints = profile.GetEndpoints(regionId, product);
+            var domain = Endpoint.FindProductDomain(regionId, product, endpoints);
+            Assert.NotNull(domain);
+            Assert.Equal("product_domain", domain.DomainName);
+            Assert.Equal("p", domain.Source);
         }
 
         [Fact]
