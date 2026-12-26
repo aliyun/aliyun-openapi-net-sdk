@@ -31,6 +31,8 @@ namespace Aliyun.Acs.Core.Regions
             DomainName = domain;
         }
 
+        internal string Source { get; set; }
+
         public string ProductName { get; set; }
         public string DomainName { get; set; }
     }

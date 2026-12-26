@@ -77,7 +77,7 @@ namespace Aliyun.Acs.Core.Auth.Provider
                 response.SessionAccesskey.SessionAccessKeyId,
                 response.SessionAccesskey.SessionAccessKeySecert,
                 null, sessionDurationSeconds
-            );
+            ) { Path = "k,q,y" };
         }
     }
 }

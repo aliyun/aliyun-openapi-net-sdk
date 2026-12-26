@@ -156,7 +156,7 @@ namespace Aliyun.Acs.Core.Auth
                 response.Credentials.AccessKeyId,
                 response.Credentials.AccessKeySecret,
                 response.Credentials.SecurityToken, roleSessionDurationSeconds
-            );
+            ) { Path = CredentialPath.AssumeRole(assumeRoleRequest.SigningPath) };
         }
     }
 }

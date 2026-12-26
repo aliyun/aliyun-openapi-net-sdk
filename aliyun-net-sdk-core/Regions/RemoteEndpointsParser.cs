@@ -59,7 +59,7 @@ namespace Aliyun.Acs.Core.Regions
             regionIds.Add(regionId);
 
             var productDomainList = new List<ProductDomain>();
-            productDomainList.Add(new ProductDomain(product, response.Endpoint));
+            productDomainList.Add(new ProductDomain(product, response.Endpoint) { Source = "s" });
 
             endpoint = new Endpoint(response.RegionId, regionIds, productDomainList);
             return endpoint;

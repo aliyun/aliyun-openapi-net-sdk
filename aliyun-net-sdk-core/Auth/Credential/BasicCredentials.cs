@@ -23,6 +23,8 @@ namespace Aliyun.Acs.Core.Auth
 {
     public class BasicCredentials : AlibabaCloudCredentials
     {
+        internal string Path { get; set; }
+
         private readonly string accessKeyId;
         private readonly string accessKeySecret;
 
