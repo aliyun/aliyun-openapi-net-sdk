@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Aliyun.Acs.Core.Http;
 
@@ -28,12 +29,11 @@ namespace Aliyun.Acs.Core.Auth
         { return name.StartsWith("x-acs-", StringComparison.Ordinal) || name == "host" || name == "content-type"; }
         public static string Query(Dictionary<string, string> query, SignatureVersion version)
         {
-            var keys = new List<string>(query.Keys);
-            keys.Sort(StringComparer.Ordinal);
-            var pairs = new List<string>();
-            foreach (var key in keys) pairs.Add(Encode(key) + "=" + Encode(query[key]));
-            if (version == SignatureVersion.V4) pairs.Sort(StringComparer.Ordinal);
-            return string.Join("&", pairs.ToArray());
+            // Sort keys before appending '=' so a prefix precedes its longer keys.
+            var pairs = query.Select(entry => new { entry.Key, EncodedKey = Encode(entry.Key), entry.Value });
+            return string.Join("&", pairs
+                .OrderBy(pair => version == SignatureVersion.V4 ? pair.EncodedKey : pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.EncodedKey + "=" + Encode(pair.Value)));
         }
         public static string CanonicalRequest(MethodType? method, string path, string query,
             Dictionary<string, string> headers, byte[] payload)
