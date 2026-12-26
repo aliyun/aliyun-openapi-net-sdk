@@ -182,7 +182,6 @@ namespace Aliyun.Acs.Core.Http
 
         private static bool Valid(string value)
         {
-            if (value == null) return false;
             for (int i = 0; i < value.Length; i++)
             {
                 if (char.IsControl(value[i])) return false;
@@ -195,7 +194,7 @@ namespace Aliyun.Acs.Core.Http
             return true;
         }
 
-        internal static string Encode(string value, bool custom)
+        private static string Encode(string value, bool custom)
         {
             var result = new StringBuilder();
             foreach (var b in Encoding.UTF8.GetBytes(value))
@@ -270,21 +269,26 @@ namespace Aliyun.Acs.Core.Http
                     continue;
                 }
 
-                try
-                {
-                    return ReadVersion(assembly.GetManifestResourceStream(ProductVersionResource));
-                }
-                catch (IOException)
-                {
-                    return "u";
-                }
-                catch (DecoderFallbackException)
-                {
-                    return "u";
-                }
+                return LoadVersion(assembly);
             }
 
             return "";
+        }
+
+        internal static string LoadVersion(Assembly assembly)
+        {
+            try
+            {
+                return ReadVersion(assembly.GetManifestResourceStream(ProductVersionResource));
+            }
+            catch (IOException)
+            {
+                return "u";
+            }
+            catch (DecoderFallbackException)
+            {
+                return "u";
+            }
         }
 
         public static string Resolve(UserAgent requestConfig, UserAgent clientConfig)

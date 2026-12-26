@@ -1,3 +1,4 @@
+using Aliyun.Acs.Core.Auth.Provider;
 using System;
 using System.IO;
 using System.Text;
@@ -5,6 +6,15 @@ using Aliyun.Acs.Core;
 using Aliyun.Acs.Core.Auth;
 using Aliyun.Acs.Core.Http;
 using Xunit;
+using System.Reflection;
+using Moq;
+
+internal class GlobalRequestFixture { }
+
+namespace Aliyun.Acs.Test.Model.V20200101
+{
+    internal class LegacyProductRequest { }
+}
 
 namespace Aliyun.Acs.Test
 {
@@ -53,6 +63,51 @@ namespace Aliyun.Acs.Test
         }
 
         [Fact]
+        public void MissingOrUnreadableResourcesNeverBlockRequests()
+        {
+            Assert.EndsWith(";pv=u)", UserAgent.Format(typeof(Model.V20200101.LegacyProductRequest),
+                null, "p", null, null, null));
+            Assert.EndsWith(";ep=u)", UserAgent.Format(typeof(GlobalRequestFixture), null, "u", null, null, null));
+
+            var assembly = new Mock<Assembly>();
+            assembly.Setup(a => a.GetManifestResourceStream("Aliyun.Sdk.ProductVersion")).Throws(new IOException());
+            Assert.Equal("u", UserAgent.LoadVersion(assembly.Object));
+            assembly.Setup(a => a.GetManifestResourceStream("Aliyun.Sdk.ProductVersion"))
+                .Returns(new MemoryStream(new byte[] { 0xff, 0x80 }));
+            Assert.Equal("u", UserAgent.LoadVersion(assembly.Object));
+            var client = new UserAgent();
+            client.AppendUserAgent("bad\nkey", "secret");
+            Assert.EndsWith("acuc/0.1 (only)", UserAgent.Format(GetType(), null, "p", client, null, "only"));
+        }
+
+        [Fact]
+        public void DefaultChainRequiresAllOidcInputsAndDoesNotSignWithMissingToken()
+        {
+            var provider = new DefaultCredentialProvider();
+            SetInput(provider, "oidcProviderArn", "test-provider");
+            SetInput(provider, "roleArn", "");
+            Assert.Null(provider.GetOIDCAlibabaCloudCredential());
+            SetInput(provider, "roleArn", "test-role");
+            SetInput(provider, "oidcTokenFile", "");
+            Assert.Null(provider.GetOIDCAlibabaCloudCredential());
+            SetInput(provider, "oidcTokenFile", Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()));
+            var error = Assert.Throws<Aliyun.Acs.Core.Exceptions.ClientException>(
+                () => provider.GetOIDCAlibabaCloudCredential());
+            Assert.Contains("does not exist", error.Message);
+            SetInput(provider, "accessKeyId", "");
+            SetInput(provider, "accessKeySecret", "secret");
+            Assert.Throws<Aliyun.Acs.Core.Exceptions.ClientException>(() => provider.GetEnvironmentAlibabaCloudCredential());
+            SetInput(provider, "accessKeyId", "test");
+            Assert.Equal("e,a", CredentialPath.From(provider.GetEnvironmentAlibabaCloudCredential()));
+        }
+
+        private static void SetInput(DefaultCredentialProvider provider, string name, string value)
+        {
+            typeof(DefaultCredentialProvider).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(provider, value);
+        }
+
+        [Fact]
         public void LocalEndpointSourceSurvivesCaching()
         {
             var resolver = new Aliyun.Acs.Core.Regions.Endpoints.EndpointResolve();
@@ -74,6 +129,8 @@ namespace Aliyun.Acs.Test
             Assert.Equal("p,a", CredentialPath.From(new BasicSessionCredentials("id", "sk", null)));
             Assert.Equal("p,b", CredentialPath.From(new BearerTokenCredential("token")));
             Assert.Equal("k", CredentialPath.From(new KeyPairCredentials("key", "secret")));
+            var instance = new InstanceProfileCredentials("ak", "sk", "token", "2030-01-01T00:00:00Z", 3600);
+            Assert.Equal("i,f,t,r,t", CredentialPath.AssumeRole(CredentialPath.From(instance)));
             var source = new BasicCredentials("id", "sk") { Path = "s,a" };
             var session = new BasicSessionCredentials("a", "b", "t")
             {
