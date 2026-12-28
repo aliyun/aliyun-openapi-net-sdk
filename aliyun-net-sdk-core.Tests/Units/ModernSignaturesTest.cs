@@ -34,6 +34,19 @@ namespace Aliyun.Acs.Core.Tests.Units
             throw new FileNotFoundException("Signature fixtures not found");
         }
 
+        [Theory]
+        [InlineData(SignatureVersion.V3, "Tag=value&Tag.1.Key=key&Tag.1.Value=value&a=1&a-b=3&a%2Fb=2")]
+        [InlineData(SignatureVersion.V4, "Tag=value&Tag.1.Key=key&Tag.1.Value=value&a=1&a%2Fb=2&a-b=3")]
+        public void QuerySortsPrefixKeysBeforeAddingSeparators(SignatureVersion version, string expected)
+        {
+            var query = new Dictionary<string, string>
+            {
+                { "Tag.1.Value", "value" }, { "a/b", "2" }, { "Tag", "value" },
+                { "a-b", "3" }, { "Tag.1.Key", "key" }, { "a", "1" }
+            };
+            Assert.Equal(expected, ModernSignatureComposer.Query(query, version));
+        }
+
         [Fact]
         public void IndependentVectorsMatchJavaV3AndV4()
         {
