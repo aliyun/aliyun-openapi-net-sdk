@@ -98,7 +98,8 @@ namespace Aliyun.Acs.Core.Auth.Provider
             {
                 return null;
             }
-            return new OIDCCredentialsProvider(roleArn, oidcProviderArn, oidcTokenFile, null, regionId).GetCredentials();
+            return new OIDCCredentialsProvider(roleArn, oidcProviderArn, oidcTokenFile, null, regionId)
+                { TokenSource = "e" }.GetCredentials();
         }
 
         public AlibabaCloudCredentials GetEnvironmentAlibabaCloudCredential()
@@ -114,7 +115,7 @@ namespace Aliyun.Acs.Core.Auth.Provider
                     "Environment credential variable 'ALIBABA_CLOUD_ACCESS_KEY_*' cannot be empty");
             }
 
-            return GetAccessKeyCredential();
+            return GetAccessKeyCredential("e,a");
         }
 
         public AlibabaCloudCredentials GetCredentialFileAlibabaCloudCredential()
@@ -164,7 +165,7 @@ namespace Aliyun.Acs.Core.Auth.Provider
             {
                 accessKeyId = iniReader.GetValue("access_key_id", userDefineSectionNode);
                 accessKeySecret = iniReader.GetValue("access_key_secret", userDefineSectionNode);
-                return GetAccessKeyCredential();
+                return GetAccessKeyCredential("s,a");
             }
 
             if (iniKeyTypeValue.Equals("ecs_ram_role"))
@@ -245,6 +246,14 @@ namespace Aliyun.Acs.Core.Auth.Provider
             return accessKeyCredentialProvider.GetCredentials();
         }
 
+        private AlibabaCloudCredentials GetAccessKeyCredential(string path)
+        {
+            var result = GetAccessKeyCredential();
+            var basic = result as BasicCredentials;
+            if (basic != null) basic.Path = path;
+            return result;
+        }
+
         public virtual AlibabaCloudCredentials GetRamRoleArnAlibabaCloudCredential()
         {
             if (string.IsNullOrEmpty(accessKeyId) || string.IsNullOrEmpty(accessKeySecret))
@@ -255,7 +264,7 @@ namespace Aliyun.Acs.Core.Auth.Provider
             var credential = new BasicSessionCredentials(accessKeyId, accessKeySecret,
                 STSAssumeRoleSessionCredentialsProvider.GetNewRoleSessionName(),
                 3600
-            );
+            ) { Path = "s,a" };
             var profile = DefaultProfile.GetProfile(regionId, accessKeyId, accessKeySecret);
 
             STSAssumeRoleSessionCredentialsProvider stsAsssumeRoleSessionCredentialProvider;

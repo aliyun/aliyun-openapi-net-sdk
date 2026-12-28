@@ -49,6 +49,8 @@ namespace Aliyun.Acs.Core
         private string regionId;
 
         public SignatureVersion? SysSignatureVersion { get; set; }
+        internal string SigningPath { get; set; }
+
         public string SysEndpointSuffix { get; set; }
         private Dictionary<string, string> signingCredentialHeaders = new Dictionary<string, string>();
         public string StringToSign;
@@ -256,6 +258,7 @@ namespace Aliyun.Acs.Core
 
         public void SetProductDomain(string endpoint = "")
         {
+            bool local = endpoint == "";
             if (endpoint == "")
             {
                 endpoint = GetProductEndpoint();
@@ -263,7 +266,7 @@ namespace Aliyun.Acs.Core
 
             if (endpoint != "" && ProductDomain == null)
             {
-                ProductDomain = new ProductDomain { ProductName = Product, DomainName = endpoint };
+                ProductDomain = new ProductDomain { ProductName = Product, DomainName = endpoint, Source = local ? "l" : "p" };
             }
         }
 
@@ -307,6 +310,7 @@ namespace Aliyun.Acs.Core
                 endpoint = endpoint.Replace("<suffix>", ProductSuffix);
             }
 
+            bool local = endpoint == "";
             if (endpoint == "")
             {
                 return "";

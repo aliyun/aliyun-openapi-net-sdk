@@ -160,6 +160,7 @@ namespace Aliyun.Acs.Core
             int maxRetryNumber, AlibabaCloudCredentials credentials, FormatType? format, List<Endpoint> endpoints)
             where T : AcsResponse
         {
+            request.SigningPath = CredentialPath.From(credentials);
             var signer = Signer.GetSigner(credentials, prepared.SysSignatureVersion.Value);
             try
             {
@@ -328,6 +329,8 @@ namespace Aliyun.Acs.Core
             AlibabaCloudCredentials credentials, Signer signer, FormatType? format, List<Endpoint> endpoints)
         where T : AcsResponse
         {
+            string rawUserAgent;
+            request.Headers.TryGetValue("User-Agent", out rawUserAgent);
             var httpStatusCode = "";
             var retryAttemptTimes = 0;
             ClientException exception;
@@ -350,8 +353,10 @@ namespace Aliyun.Acs.Core
                         throw new ClientException("SDK.InvalidRegionId", "Can not find endpoint to access.");
                     }
 
-                    var userAgent = UserAgent.Resolve(request.GetSysUserAgentConfig(), userAgentConfig);
+                    var userAgent = UserAgent.Format(request.GetType(), credentials, domain.Source ?? "p",
+                        userAgentConfig, request.GetSysUserAgentConfig(), rawUserAgent);
                     DictionaryUtil.Add(request.Headers, "User-Agent", userAgent);
+
                     DictionaryUtil.Add(request.Headers, "x-acs-version", request.Version);
                     if (!string.IsNullOrWhiteSpace(request.ActionName))
                     {

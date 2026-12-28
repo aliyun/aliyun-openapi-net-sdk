@@ -57,7 +57,7 @@ namespace Aliyun.Acs.Core.Regions
             }
 
             var regionHashset = new HashSet<string> {regionId};
-            var productDomain = new List<ProductDomain> {new ProductDomain(productName, domain)};
+            var productDomain = new List<ProductDomain> {new ProductDomain(productName, domain) { Source = "l" }};
 
             return new Endpoint(productName, regionHashset, productDomain);
         }

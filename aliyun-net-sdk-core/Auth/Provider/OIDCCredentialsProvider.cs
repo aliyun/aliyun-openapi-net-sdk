@@ -25,10 +25,13 @@ namespace Aliyun.Acs.Core.Auth
 
         private BasicSessionCredentials credentials;
 
+        internal string TokenSource { get; set; }
+
         public OIDCCredentialsProvider(string roleArn, string oidcProviderArn, string oidcTokenFilePath, string roleSessionName, string regionId)
         {
             RoleArn = ParameterHelper.ValidateEnvNotNull(roleArn, "ALIBABA_CLOUD_ROLE_ARN", "roleArn", "roleArn does not exist and env ALIBABA_CLOUD_ROLE_ARN is null.");
             OIDCProviderArn = ParameterHelper.ValidateEnvNotNull(oidcProviderArn, "ALIBABA_CLOUD_OIDC_PROVIDER_ARN", "oidcProviderArn", "OIDCProviderArn does not exist and env ALIBABA_CLOUD_OIDC_PROVIDER_ARN is null.");
+            TokenSource = oidcTokenFilePath == null ? "e" : "p";
             OIDCTokenFilePath = ParameterHelper.ValidateEnvNotNull(oidcTokenFilePath, "ALIBABA_CLOUD_OIDC_TOKEN_FILE", "oidcTokenFilePath", "OIDCTokenFilePath does not exist and env ALIBABA_CLOUD_OIDC_TOKEN_FILE is null.");
 
             if (!string.IsNullOrEmpty(roleSessionName))
@@ -156,6 +159,7 @@ namespace Aliyun.Acs.Core.Auth
             {
                 var body = InvokeAssumeRoleWithOIDC();
                 credentials = ParseCredentials(body, durationSeconds);
+                credentials.Path = TokenSource + ",o,w,t";
             }
             return credentials;
         }
